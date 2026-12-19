@@ -11,6 +11,10 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        // Maven Central 会对 CI 上新增依赖的首次解析返回 429（Too Many Requests）：
+        // ca.weblite:webview 就被打中过一次。先走 Google 托管的 Maven Central 镜像，
+        // 拿不到再回退官方 mavenCentral —— 镜像与中央仓内容一致，只是稳定性更好。
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         google()
         // 不再列 maven.pkg.jetbrains.space/public/p/compose/dev：
