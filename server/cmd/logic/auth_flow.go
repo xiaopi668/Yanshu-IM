@@ -55,8 +55,11 @@ func (a *apiv1) publicSiteConfig(w http.ResponseWriter, r *http.Request) {
 		"registration_enabled": c.RegistrationEnabled,
 		"turnstile_enabled":    c.TurnstileEnabled,
 		"turnstile_site_key":   c.TurnstileSiteKey,
-		"email_code_enabled":   c.EmailCodeEnabled,
-		"oidc_providers":       oidcList,
+		// 人机验证方式："none" | "turnstile" | "pow"（内建工作量证明）。
+		// 新客户端按它选流程；老客户端只看 turnstile_enabled / turnstile_site_key。
+		"human_check":        humanMode(c),
+		"email_code_enabled": c.EmailCodeEnabled,
+		"oidc_providers":     oidcList,
 		// 通话媒体面（LiveKit SFU）的连接地址。不是密钥：客户端拿到它 + room token 才能入会。
 		// 站点是 HTTPS 时必须配成 wss://，否则浏览器按混合内容拦掉。
 		"livekit_url": a.cfg.LiveKitHost,
@@ -161,13 +164,7 @@ func clientIPTrusted(r *http.Request, trustProxy bool) (string, bool) {
 	return host, false
 }
 
-// checkTurnstile 站点开启 Turnstile 时校验 token
-func (a *apiv1) checkTurnstile(c siteconf.Conf, token, ip string) error {
-	if !c.TurnstileEnabled {
-		return nil
-	}
-	return siteconf.VerifyTurnstile(c.TurnstileSecretKey, token, ip)
-}
+// 人机验证的校验入口是 human.go 里的 checkHuman（按 humanMode 分流 turnstile / pow / none）。
 
 // sendEmailCode 发送邮箱验证码
 func (a *apiv1) sendEmailCode(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +190,7 @@ func (a *apiv1) sendEmailCode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	if err := a.checkTurnstile(c, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
+	if err := a.checkHuman(c, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
 		fail(w, 403, err)
 		return
 	}

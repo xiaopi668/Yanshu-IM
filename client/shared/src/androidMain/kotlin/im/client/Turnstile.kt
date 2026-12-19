@@ -7,3 +7,4 @@ actual fun renderTurnstileWidget(siteKey: String, containerId: String): Boolean 
 actual fun positionTurnstileWidget(containerId: String, left: Int, top: Int, width: Int, height: Int) {}
 actual fun hideTurnstileWidget(containerId: String) {}
 actual fun resetTurnstileWidget() {}
+actual val turnstileUsesHostedFlow: Boolean = true

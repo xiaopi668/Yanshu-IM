@@ -100,6 +100,13 @@ func main() {
 	mux.Handle("GET /v1/users/search", a.authed(a.searchUser))
 	// 四期：站点配置 / 邮箱验证码 / OIDC
 	mux.HandleFunc("GET /v1/site-config", a.publicSiteConfig)
+	// 原生端（Android / 桌面）的人机验证：托管验证页 + 会话轮询（见 turnstile.go）
+	mux.HandleFunc("POST /v1/turnstile/session", a.turnstileSession)
+	// 内建人机验证（工作量证明）：不依赖 Cloudflare 与 WebView
+	mux.HandleFunc("GET /v1/human/challenge", a.humanChallenge)
+	mux.HandleFunc("GET /v1/turnstile/verify", a.turnstileVerifyPage)
+	mux.HandleFunc("POST /v1/turnstile/verify", a.turnstileVerifySubmit)
+	mux.HandleFunc("GET /v1/turnstile/session/{id}", a.turnstileSessionStatus)
 	mux.HandleFunc("POST /v1/email/send-code", a.sendEmailCode)
 	mux.HandleFunc("GET /v1/oidc/{name}/authorize", a.oidcAuthorize)
 	mux.HandleFunc("GET /v1/oidc/{name}/callback", a.oidcCallback)
@@ -309,8 +316,8 @@ func (a *apiv1) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, errors.New("站点已关闭注册"))
 		return
 	}
-	if acfg.TurnstileEnabled {
-		if err := a.checkTurnstile(acfg, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
+	if humanMode(acfg) != "none" {
+		if err := a.checkHuman(acfg, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
 			fail(w, 403, err)
 			return
 		}
@@ -434,8 +441,8 @@ func (a *apiv1) login(w http.ResponseWriter, r *http.Request) {
 	// 人机验证必须前置到凭据比对之前：放在后面等于「猜对了密码才需要过验证」，
 	// 对撞库/爆破零防护（注册侧本来就是前置的）。
 	acfg := a.siteConf()
-	if acfg.TurnstileEnabled {
-		if err := a.checkTurnstile(acfg, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
+	if humanMode(acfg) != "none" {
+		if err := a.checkHuman(acfg, req.TurnstileToken, clientIP(r, a.cfg.TrustProxy)); err != nil {
 			fail(w, 403, err)
 			return
 		}

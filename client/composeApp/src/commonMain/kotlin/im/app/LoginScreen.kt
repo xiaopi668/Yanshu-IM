@@ -37,6 +37,13 @@ import im.client.hideTurnstileWidget
 import im.client.positionTurnstileWidget
 import im.client.registerTurnstileErrorCallback
 import im.client.renderTurnstileWidget
+import im.client.turnstileUsesHostedFlow
+import im.client.pollHostedTurnstileToken
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeout
 import im.client.wireCallbacks
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,6 +92,9 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
     var turnstileRenderable by remember { mutableStateOf(false) }
     // 人机验证的失败原因（脚本被拦、密钥不匹配、超时…）：不显示出来用户只会看到一直转圈
     var turnstileErr by remember { mutableStateOf<String?>(null) }
+    // 原生端：内嵌 WebView 的人机验证会话（非空 = 验证对话框正在显示）与等待结果的 deferred
+    var turnstileWebSession by remember { mutableStateOf<im.client.api.TurnstileSessionResp?>(null) }
+    var turnstileWebWaiter by remember { mutableStateOf<CompletableDeferred<String>?>(null) }
     var showConn by remember { mutableStateOf(false) }
     // 登录 / 注册是两个独立界面：字段、按钮、校验要求都不一样。
     // 之前挤在同一张卡片里，既容易误点，也让「注册需要邮箱验证码」这类要求看不清。
@@ -122,18 +132,42 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
             val cfg = apiSiteConfig(apiBase.trimEnd('/'))
             siteCfg = cfg
             if (cfg.turnstile_enabled && cfg.turnstile_site_key.isNotEmpty()) {
-                registerTurnstileCallback { token ->
-                    turnstileToken = token
-                    turnstileErr = null
+                if (turnstileUsesHostedFlow) {
+                    // 原生端（Android / 桌面）没有 DOM 小组件：提交时在应用内的平台 WebView 里
+                    // 打开服务端托管的验证页（/v1/turnstile/verify），轮询拿 token。
+                    // 这里只标记「可完成」，不需要注册回调或渲染任何东西。
+                    turnstileRenderable = true
+                } else {
+                    registerTurnstileCallback { token ->
+                        turnstileToken = token
+                        turnstileErr = null
+                    }
+                    registerTurnstileErrorCallback { msg -> turnstileErr = msg }
+                    turnstileRenderable = renderTurnstileWidget(cfg.turnstile_site_key, "turnstile-box")
                 }
-                registerTurnstileErrorCallback { msg -> turnstileErr = msg }
-                turnstileRenderable = renderTurnstileWidget(cfg.turnstile_site_key, "turnstile-box")
             }
         } catch (e: Throwable) {
             siteCfgErr = "站点配置加载失败：${e.message ?: e}（请确认 API 地址指向服务端 :10002）"
         }
     }
     val turnstileOn = siteCfg?.turnstile_enabled == true && siteCfg?.turnstile_site_key?.isNotEmpty() == true
+    // 人机验证方式：none / turnstile / pow（内建工作量证明）。
+    // 旧服务端没有 human_check 字段，按 turnstile_enabled 回退。
+    val humanMode = siteCfg?.human_check?.takeIf { it.isNotEmpty() }
+        ?: if (siteCfg?.turnstile_enabled == true) "turnstile" else "none"
+
+    // 原生端：验证对话框显示期间轮询会话（WebView 里的页面把 token 交回服务端）
+    LaunchedEffect(turnstileWebSession) {
+        val sess = turnstileWebSession ?: return@LaunchedEffect
+        val waiter = turnstileWebWaiter ?: return@LaunchedEffect
+        try {
+            waiter.complete(pollHostedTurnstileToken(apiBase.trimEnd('/'), sess.id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (!waiter.isCompleted) waiter.completeExceptionally(e)
+        }
+    }
 
     /**
      * 取一枚**新的** Turnstile 令牌。
@@ -143,8 +177,38 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
      * 复用同一枚令牌的第二次请求必然被拒 —— 现象就是「组件显示成功，却提示人机验证未通过」。
      */
     suspend fun freshTurnstileToken(): String {
+        // 内建工作量证明：不需要任何界面/WebView，取挑战 -> 求解 -> 交回 token
+        if (humanMode == "pow") return im.client.solvePowToken(apiBase.trimEnd('/'))
         if (!turnstileOn) return ""
-        // 桌面/Android 画不出小组件：不空等 10 秒，让服务端与界面上的说明去解释
+        if (turnstileUsesHostedFlow) {
+            // 原生端：在应用内嵌 WebView 对话框里打开托管验证页（见下方 TurnstileWebPanel），
+            // 页面把 token 交回服务端后由轮询取回。每发一次受保护请求都要重新取 ——
+            // Turnstile 令牌是一次性的。
+            turnstileToken = ""
+            turnstileErr = null
+            val sess = im.client.api.Api(apiBase.trimEnd('/')).turnstileSession()
+            if (sess.id.isBlank() || sess.verify_url.isBlank()) {
+                error("人机验证会话创建失败：服务端未返回验证地址")
+            }
+            val waiter = CompletableDeferred<String>()
+            turnstileWebSession = sess
+            turnstileWebWaiter = waiter
+            try {
+                val tk = withTimeout(180_000) { waiter.await() }
+                turnstileToken = tk
+                return tk
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                error("人机验证超时，请重试")
+            } catch (e: CancellationException) {
+                // 用户点了「取消」：转成普通异常交给外层 catch 显示；会话回退（页面破坏）则继续传播
+                if (!currentCoroutineContext().isActive) throw e
+                error("已取消人机验证")
+            } finally {
+                turnstileWebSession = null
+                turnstileWebWaiter = null
+            }
+        }
+        // Web 以外的平台若没启用托管流程（理论上不会有）：不空等 10 秒
         if (!turnstileRenderable) return ""
         turnstileToken = ""
         resetTurnstileWidget()
@@ -159,8 +223,10 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
 
     // 站点关闭注册时不给注册入口
     val canRegister = siteCfg?.registration_enabled != false
-    // 站点开了人机验证却没拿到令牌：登录/注册都会被服务端 403，提前拦掉并说明原因
-    val turnstilePending = turnstileOn && turnstileToken.isEmpty()
+    // 站点开了人机验证却没拿到令牌：登录/注册都会被服务端 403，提前拦掉并说明原因。
+    // 原生端（hosted 流程）的令牌是点按钮之后才去取的，不能在这里禁用按钮 ——
+    // 否则按钮永远是灰的、根本点不了。
+    val turnstilePending = turnstileOn && !turnstileUsesHostedFlow && turnstileToken.isEmpty()
     // 当前端根本渲染不出小组件（桌面/Android）时，光等着也没用，要给出替代方案
     val turnstileBlocked = turnstilePending && !turnstileRenderable
 
@@ -309,6 +375,25 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                     // （main.go 的 checkTurnstile），只在注册界面放会让登录既提交不了也没处验证。
                     if (turnstileOn) {
                         TurnstileSlot(turnstileToken, turnstileRenderable, turnstileErr)
+                    }
+                    // 内建工作量证明：没有小组件，点按钮后自动求解
+                    if (humanMode == "pow") {
+                        Spacer(Modifier.height(16.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(72.dp),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "点击登录 / 注册后会自动完成人机验证（本站内建，无需操作）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
                     }
                     // 站点关掉人机验证时才隐藏小组件：它是个 DOM 节点，不藏会留在页面上
                     LaunchedEffect(turnstileOn) {
@@ -582,6 +667,42 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
             Spacer(Modifier.height(32.dp))
     }
     }
+    // 原生端：内嵌 WebView 的人机验证对话框（Android 内置 WebView / 桌面系统 WebView）
+    turnstileWebSession?.let { sess ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {
+                turnstileWebWaiter?.cancel(CancellationException("已取消人机验证"))
+            },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(24.dp),
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                    Text("人机验证", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "请完成下方验证，通过后会自动继续登录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    TurnstileWebPanel(
+                        url = sess.verify_url,
+                        modifier = Modifier.fillMaxWidth().height(320.dp),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            turnstileWebWaiter?.cancel(CancellationException("已取消人机验证"))
+                        }) { Text("取消") }
+                    }
+                }
+            }
+        }
+    }
+
     // 忘记密码弹窗挂在滚动容器之外：放在卡片里会被滚动区域裁掉
     if (showResetDialog && siteCfg?.email_code_enabled == true) {
         ResetPasswordDialog(
@@ -662,11 +783,12 @@ private fun OrDivider() {
  */
 @Composable
 private fun TurnstileSlot(token: String, renderable: Boolean, err: String? = null) {
+    val hosted = turnstileUsesHostedFlow
     var timeout by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(token) {
         timeout = false
-        if (token.isNotEmpty()) return@LaunchedEffect
+        if (hosted || token.isNotEmpty()) return@LaunchedEffect
         // 20s 而不是 10s：Cloudflare 脚本在弱网下经常要十几秒才就绪，
         // 抢在它前面报"加载失败"只会误导用户（之前就是这样：组件其实已经加载出来了）
         delay(20_000)
@@ -675,14 +797,18 @@ private fun TurnstileSlot(token: String, renderable: Boolean, err: String? = nul
     Spacer(Modifier.height(16.dp))
     // 人机验证是 DOM 浮层（Web 端 Compose 画在 canvas 上，无法嵌套 DOM），
     // 位置只能由这里回传：否则它会固定停在窗口某个位置、盖住别的元素。
-    LaunchedEffect(token) {
-        if (token.isNotEmpty()) hideTurnstileWidget("turnstile-box")
+    // 原生端走托管验证页（系统浏览器），没有 DOM 浮层可摆。
+    if (!hosted) {
+        LaunchedEffect(token) {
+            if (token.isNotEmpty()) hideTurnstileWidget("turnstile-box")
+        }
     }
     // 原写法：Box + clip(shapes.large) + background(surfaceContainerHighest) 自绘底色。
     // 现在：Surface 提供形状与 tonal 底色（Surface 负责裁剪内容）。
     Surface(
         modifier = Modifier.fillMaxWidth().height(72.dp)
             .onGloballyPositioned { coords ->
+                if (hosted) return@onGloballyPositioned
                 // boundsInWindow 给的是 Compose px（= CSS px × devicePixelRatio），
                 // 而 DOM 样式用的是 CSS px。HiDPI（浏览器缩放 2 倍）下不换算，
                 // 小组件会被摆到右下角 —— 之前就是这样错位的。
@@ -702,6 +828,7 @@ private fun TurnstileSlot(token: String, renderable: Boolean, err: String? = nul
             token.isNotEmpty() -> "✓ 人机验证通过" to MaterialTheme.colorScheme.primary
             // 有具体原因就先说原因（错误码 / 域名不匹配 / 网络不通），比笼统的"加载失败"有用得多
             err != null -> err to MaterialTheme.colorScheme.error
+            hosted -> "点击登录 / 注册后会弹出人机验证窗口，完成后自动继续" to MaterialTheme.colorScheme.onSurfaceVariant
             !renderable -> "人机验证仅 Web 端支持：桌面/Android 请改用浏览器注册，或在管理后台关闭「人机验证」" to MaterialTheme.colorScheme.error
             timeout -> "人机验证组件加载失败（网络或 CSP 拦截了 challenges.cloudflare.com）" to MaterialTheme.colorScheme.error
                 else -> "请在页面下方完成人机验证" to MaterialTheme.colorScheme.onSurfaceVariant

@@ -34,3 +34,12 @@ expect fun hideTurnstileWidget(containerId: String)
  * 所以每次带令牌的请求之前都要重新取一个。
  */
 expect fun resetTurnstileWidget()
+/**
+ * 该平台是否走「托管验证页」流程（Android / 桌面为 true；Web 用内嵌 DOM 小组件，为 false）。
+ *
+ * Turnstile 没有原生 SDK —— Cloudflare 官方文档写明它必须跑在浏览器里，移动端用 WebView。
+ * 原生端因此：服务端托管一页与站点同源的验证页（/v1/turnstile/verify，site key 的域名校验才过得了），
+ * 客户端在应用内的平台 WebView 里打开它（Android 内置 WebView、桌面 ca.weblite:webview），
+ * 页面验证成功后把 token 交回服务端，客户端轮询会话一次性取走。
+ */
+expect val turnstileUsesHostedFlow: Boolean

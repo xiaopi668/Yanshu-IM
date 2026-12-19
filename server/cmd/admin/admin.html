@@ -58,7 +58,17 @@
   <section id="p-auth">
     <div style="background:#fff;border-radius:12px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,.06)">
       <label><input type="checkbox" id="cfgReg"> 允许注册</label><br><br>
-      <label><input type="checkbox" id="cfgTs"> 启用 Cloudflare Turnstile 人机验证</label><br><br>
+      <label>人机验证方式：
+        <select id="cfgHuman" style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px">
+          <option value="none">关闭</option>
+          <option value="turnstile">Cloudflare Turnstile</option>
+          <option value="pow">内建工作量证明（自托管）</option>
+        </select>
+      </label><br>
+      <div style="font-size:13px;color:#666;margin:6px 0 12px;line-height:1.7">
+        Turnstile：需要 Cloudflare 的 Site Key / Secret Key，在浏览器里跑小组件（桌面/Android 用内嵌 WebView 打开托管验证页）。<br>
+        内建工作量证明：自托管、不需要第三方，所有客户端自动完成（移动端/桌面无需 WebView）；能挡住脚本批量刷量，但不区分人机。
+      </div>
       <input id="cfgTsSite" placeholder="Turnstile Site Key" style="width:400px;padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px"><br><br>
       <input id="cfgTsSecret" placeholder="Turnstile Secret Key" type="password" style="width:400px;padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px"><br><br>
       <label><input type="checkbox" id="cfgEmailCode"> 注册需邮箱验证码</label><br><br>
@@ -166,7 +176,7 @@ async function loadArchives() {
 async function loadAuth() {
   const c = await api('/admin/site-config');
   document.getElementById('cfgReg').checked = c.registration_enabled;
-  document.getElementById('cfgTs').checked = c.turnstile_enabled;
+  document.getElementById('cfgHuman').value = c.human_check || (c.turnstile_enabled ? 'turnstile' : 'none');
   document.getElementById('cfgTsSite').value = c.turnstile_site_key || '';
   document.getElementById('cfgTsSecret').value = c.turnstile_secret_key || '';
   document.getElementById('cfgEmailCode').checked = c.email_code_enabled;
@@ -180,7 +190,9 @@ async function loadAuth() {
 async function saveAuth() {
   const c = {
     registration_enabled: document.getElementById('cfgReg').checked,
-    turnstile_enabled: document.getElementById('cfgTs').checked,
+    human_check: document.getElementById('cfgHuman').value,
+    // turnstile_enabled 是派生值（旧客户端仍读它）
+    turnstile_enabled: document.getElementById('cfgHuman').value === 'turnstile',
     turnstile_site_key: document.getElementById('cfgTsSite').value,
     turnstile_secret_key: document.getElementById('cfgTsSecret').value,
     email_code_enabled: document.getElementById('cfgEmailCode').checked,

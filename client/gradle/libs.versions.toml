@@ -12,6 +12,10 @@ androidxActivity = "1.13.0"
 # LiveKit Android SDK（通话媒体面）。仓库不跟它的发版节奏走，升级只改这一行，
 # 升级后必须重新跑 :composeApp:assembleDebug 并核对 MediaSession.kt 里用到的 API。
 livekitAndroid = "2.29.2"
+# 桌面端内嵌 WebView（ca.weblite:webview，封装系统 WebView）。只在 composeApp 的 desktopMain 引用。
+# 比 KCEF/JCEF 轻（约 2MB，不带 Chromium），代价是依赖系统的 WebView 运行时：
+# macOS WKWebView / Windows WebView2 / Linux WebKitGTK。
+webview = "1.16.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -28,6 +32,8 @@ sqldelight-android = { module = "app.cash.sqldelight:android-driver", version.re
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }
 # Android 通话媒体面（只在 shared 的 androidMain 引用；Web 用 livekit-client，桌面无实现）
 livekit-android = { module = "io.livekit:livekit-android", version.ref = "livekitAndroid" }
+# 桌面端人机验证用的内嵌 WebView（封装系统 WebView）
+webview = { module = "ca.weblite:webview", version.ref = "webview" }
 # engines（各 source set 按需引用）
 ktor-engine-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-engine-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }

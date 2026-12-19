@@ -180,6 +180,8 @@ data class SiteConfigResp(
     val registration_enabled: Boolean = true,
     val turnstile_enabled: Boolean = false,
     val turnstile_site_key: String = "",
+    /** 人机验证方式："none" / "turnstile" / "pow"（内建工作量证明）。旧服务端没有该字段时为空 */
+    val human_check: String = "",
     val email_code_enabled: Boolean = false,
     val oidc_providers: List<OidcProviderInfo> = emptyList(),
     /** LiveKit SFU 地址（wss://…）。为空表示服务端没配，通话不可用 */

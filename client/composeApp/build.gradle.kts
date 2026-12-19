@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.ApplicationExtension
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -143,7 +144,12 @@ kotlin {
             kotlin.srcDir(imConfigDir)
         }
         val desktopMain by getting {
-            dependencies { implementation(compose.desktop.currentOs) }
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                // 人机验证（Turnstile）内嵌浏览器：ca.weblite:webview 封装系统 WebView。
+                // 不用 KCEF/JCEF：那要带一百多 MB 的 Chromium；这个约 2MB，用系统自带 WebView。
+                implementation(libs.webview)
+            }
         }
         val desktopTest by getting {
             dependencies { implementation(kotlin("test")) }
@@ -211,5 +217,19 @@ compose.resources {
 compose.desktop {
     application {
         mainClass = "im.app.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb)
+            packageName = "YanshuIM"
+            packageVersion = "0.1.0"
+            description = "雁书 IM 桌面端"
+            vendor = "xiaopi"
+            // 本地消息库使用 sqlite-jdbc，需要 java.sql 模块
+            modules("java.sql")
+            linux {
+                packageName = "yanshu-im"
+                menuGroup = "Network"
+                shortcut = true
+            }
+        }
     }
 }

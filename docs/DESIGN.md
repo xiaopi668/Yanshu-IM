@@ -152,3 +152,48 @@ Compose 画在 canvas 上，**放不了 video**。三端各自承载，统一接
 
 应用此前用 root 连库（能读 `mysql.user`、能碰任意库），现在改用只对 `im` 库有权限的账号。
 MySQL 的初始化目录只在数据目录为空时执行，所以老部署要手工建一次号 —— 见 README 的「从旧版本升级」。
+
+
+## 原生端人机验证：内嵌 WebView + 托管验证页 + 轮询
+
+Turnstile 小组件是一段必须跑在浏览器里的 JS 挑战（还要加载 `challenges.cloudflare.com` 的
+`api.js` 并在同源页面上完成）。Cloudflare 没有原生移动 SDK —— 官方文档写明它必须用 WebView
+（"Turnstile does not run natively. Instead, you use a WebView"），市面上的「Turnstile SDK」
+（Flutter / React Native 等）都是 WebView 封装。
+
+因此原生端的做法是「内嵌 WebView + 服务端托管验证页 + 会话轮询」：
+
+- **渲染**：服务端提供一页与站点同源的验证页（`/v1/turnstile/verify`），客户端在应用内嵌的
+  平台 WebView 里打开它 —— Android 用系统内置 `android.webkit.WebView`；
+  桌面用 `ca.weblite:webview`（约 2MB，包装系统 WebView：macOS WKWebView / Windows WebView2 /
+  Linux WebKitGTK；不能用 KCEF/JCEF —— 要带一百多 MB 的 Chromium）。
+  系统 WebView 创建失败时，桌面端退回「系统浏览器打开验证页」，再靠轮询收结果。
+- **交付 token**：页面跑完 Turnstile 后把 token POST 回服务端；客户端轮询
+  `/v1/turnstile/session/{id}` 一次性取走。页面不依赖 JS 桥（Android 上不用
+  `addJavascriptInterface`），少一个攻击面；token 与 Web 端产出的完全一样，
+  登录/注册接口与 siteverify 校验都不变。
+
+安全性由几条保证：会话 id 是 16 字节随机数的 hex（128 位、只返回给发起方）；会话 10 分钟过期；
+token 读走即删（只给一次）；token 只能通过 Cloudflare 挑战得到，且 `siteverify` 仍在
+登录/注册时做真正校验。限流只加在会话创建上 —— 轮询每 1.5 秒一次，套用 AuthRateLimit
+（每 5 分钟 60 次）会被轮询自己打满。
+
+## 人机验证为什么有两种：Turnstile 与内建工作量证明
+
+Turnstile 是 Cloudflare 的浏览器 JS 挑战，必须跑在浏览器/WebView 里（见上一节）。
+有些部署既不想引入 Cloudflare，也不想为验证在桌面端带一个 WebView 运行时 ——
+所以站点配置里多了一个 **`pow`（内建工作量证明）** 选项，完全自托管：
+
+- 服务端 `GET /v1/human/challenge` 发挑战：`salt = 随机串.时间戳`，
+  `challenge = SHA256(salt + number)`（number 随机选 1..100000，客户端不知道），
+  `signature = HMAC-SHA256(派生自 IM_JWT_SECRET 的密钥, challenge.salt)`
+- 客户端找 `number` 使 `SHA256(salt + number) == challenge`，把
+  `base64url(JSON{salt, challenge, signature, number})` 作为 `turnstile_token` 提交
+- 服务端校验时间窗（5 分钟）、HMAC、哈希，并且同一个 challenge 只能使用一次（Redis `SetNX`）
+
+客户端求解用纯 Kotlin 手写 SHA-256（commonMain 没有 MessageDigest，Wasm 也没有），
+在 `Dispatchers.Default` 上跑，不卡 UI；Android / 桌面 / Web 三端逻辑完全一致，无需 WebView。
+
+诚实地说：PoW 挡的是「脚本毫秒级穷举」，不是「真人 vs 机器人」的区分 —— 算力足够大的机器
+照样能解（上限 10 万次哈希只是抬高批量成本）。要更强的人机区分就选 Turnstile；要自托管、
+不想带 WebView 就选 PoW。两种方式共用 `turnstile_token` 字段与同一套登录/注册校验入口。

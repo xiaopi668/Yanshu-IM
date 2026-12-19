@@ -15,6 +15,32 @@ import kotlinx.serialization.json.put
 @Serializable
 data class LoginResp(val uid: String, val token: String)
 
+/** 内建人机验证（工作量证明）的挑战 */
+@Serializable
+data class HumanChallengeResp(
+    val algorithm: String = "",
+    val challenge: String = "",
+    val salt: String = "",
+    val signature: String = "",
+    val maxnumber: Int = 0,
+    val expires_in: Int = 0,
+)
+
+/** 原生端人机验证：会话（见服务端 /v1/turnstile/session） */
+@Serializable
+data class TurnstileSessionResp(
+    val id: String = "",
+    val verify_url: String = "",
+    val expires_in: Int = 0,
+)
+
+/** 原生端人机验证：轮询结果（pending / ready / expired） */
+@Serializable
+data class TurnstilePollResp(
+    val status: String = "",
+    val token: String = "",
+)
+
 @Serializable
 data class UserResp(val uid: String, val username: String, val nickname: String, val avatar: String)
 
@@ -65,6 +91,20 @@ class Api(private val baseUrl: String) {
         )
         return request("POST", "/v1/login", body)
     }
+
+    // ---------- 原生端人机验证（托管验证页 + 轮询） ----------
+
+    /** 建一次人机验证会话；返回会话 id 与浏览器要打开的验证页地址 */
+    suspend fun turnstileSession(): TurnstileSessionResp =
+        request("POST", "/v1/turnstile/session", "{}", null)
+
+    /** 轮询验证会话：pending / ready（带一次性 token）/ expired */
+    suspend fun turnstilePoll(id: String): TurnstilePollResp =
+        request("GET", "/v1/turnstile/session/" + urlEncode(id), null, null)
+
+    /** 内建人机验证（工作量证明）：取一个挑战 */
+    suspend fun humanChallenge(): HumanChallengeResp =
+        request("GET", "/v1/human/challenge", null, null)
 
     // ---------- 两步验证（TOTP） ----------
 

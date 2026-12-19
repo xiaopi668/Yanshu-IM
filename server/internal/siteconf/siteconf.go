@@ -22,17 +22,20 @@ import (
 
 // Conf 站点配置（管理后台可改；公开部分经 /v1/site-config 下发）
 type Conf struct {
-	RegistrationEnabled bool           `json:"registration_enabled"`
-	TurnstileEnabled    bool           `json:"turnstile_enabled"`
-	TurnstileSiteKey    string         `json:"turnstile_site_key"`
-	TurnstileSecretKey  string         `json:"turnstile_secret_key"`
-	EmailCodeEnabled    bool           `json:"email_code_enabled"`
-	SMTPHost            string         `json:"smtp_host"`
-	SMTPPort            int            `json:"smtp_port"`
-	SMTPUser            string         `json:"smtp_user"`
-	SMTPPass            string         `json:"smtp_pass"`
-	SMTPFrom            string         `json:"smtp_from"`
-	OIDCProviders       []OIDCProvider `json:"oidc_providers"`
+	RegistrationEnabled bool `json:"registration_enabled"`
+	// HumanCheck 人机验证方式："none" | "turnstile"（Cloudflare）| "pow"（内建工作量证明）。
+	// 旧数据只有 turnstile_enabled 开关，没有这个字段 —— 由 normalizeHumanCheck 回退。
+	HumanCheck         string         `json:"human_check"`
+	TurnstileEnabled   bool           `json:"turnstile_enabled"`
+	TurnstileSiteKey   string         `json:"turnstile_site_key"`
+	TurnstileSecretKey string         `json:"turnstile_secret_key"`
+	EmailCodeEnabled   bool           `json:"email_code_enabled"`
+	SMTPHost           string         `json:"smtp_host"`
+	SMTPPort           int            `json:"smtp_port"`
+	SMTPUser           string         `json:"smtp_user"`
+	SMTPPass           string         `json:"smtp_pass"`
+	SMTPFrom           string         `json:"smtp_from"`
+	OIDCProviders      []OIDCProvider `json:"oidc_providers"`
 }
 
 // OIDCProvider 一个身份提供商配置
@@ -76,6 +79,9 @@ func Load(db *sql.DB) (Conf, error) {
 	}
 	c.TurnstileSiteKey = kv["turnstile_site_key"]
 	c.TurnstileSecretKey = kv["turnstile_secret_key"]
+	// 人机验证方式：新字段优先；老库只有 turnstile_enabled 时按旧语义回退
+	c.HumanCheck = normalizeHumanCheck(kv["human_check"], c.TurnstileEnabled)
+	c.TurnstileEnabled = c.HumanCheck == "turnstile"
 	if v, ok := kv["email_code_enabled"]; ok {
 		c.EmailCodeEnabled = v == "1"
 	}
@@ -92,10 +98,30 @@ func Load(db *sql.DB) (Conf, error) {
 	return c, nil
 }
 
+// normalizeHumanCheck 规范化人机验证方式。空值/none 表示关闭；旧数据里只有
+// turnstile_enabled=1 时视为 turnstile，保持向后兼容。
+func normalizeHumanCheck(v string, turnstileEnabled bool) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "turnstile", "pow":
+		return strings.ToLower(strings.TrimSpace(v))
+	case "none":
+		return "none"
+	default:
+		if turnstileEnabled {
+			return "turnstile"
+		}
+		return "none"
+	}
+}
+
 func Save(db *sql.DB, c Conf) error {
+	// 规范化：turnstile_enabled 是派生值（只给旧代码/旧客户端看），以 human_check 为准
+	c.HumanCheck = normalizeHumanCheck(c.HumanCheck, c.TurnstileEnabled)
+	c.TurnstileEnabled = c.HumanCheck == "turnstile"
 	oidcJSON, _ := json.Marshal(c.OIDCProviders)
 	kv := map[string]string{
 		"registration_enabled": boolStr(c.RegistrationEnabled),
+		"human_check":          c.HumanCheck,
 		"turnstile_enabled":    boolStr(c.TurnstileEnabled),
 		"turnstile_site_key":   c.TurnstileSiteKey,
 		"turnstile_secret_key": c.TurnstileSecretKey,

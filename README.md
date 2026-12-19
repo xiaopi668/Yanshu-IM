@@ -249,6 +249,48 @@ compose 里三个服务都配了基于 `/healthz` 的 healthcheck —— `docker
 
 接口：`GET /v1/me/totp`、`POST /v1/me/totp/setup|enable|disable`；登录接口增加可选字段 `totp_code`。
 
+### 人机验证
+
+管理后台「站点配置 → 人机验证方式」可选三种（存 `site_config.human_check`）：
+
+| 方式 | 是否需要第三方 | 校验接口 | 客户端表现 |
+|---|---|---|---|
+| 关闭（`none`） | — | 不校验 | — |
+| **Cloudflare Turnstile**（`turnstile`） | 需要 Site Key / Secret Key | 向 Cloudflare `siteverify` 校验 | Web 内嵌小组件；Android / 桌面内嵌 WebView |
+| **内建工作量证明**（`pow`） | **不需要**，完全自托管 | 服务端直接校验 | 三端自动完成，无界面 |
+
+登录 / 注册 / 发邮箱验证码都会校验人机验证结果（字段名沿用 `turnstile_token`）。
+
+#### 内建工作量证明（pow，自托管）
+
+不依赖 Cloudflare 或任何第三方：
+
+1. 客户端 `GET /v1/human/challenge` 取挑战 `{algorithm, challenge, salt, signature, maxnumber}`
+   （`challenge = SHA256(salt + number)`，`signature = HMAC-SHA256(派生密钥, challenge.salt)`）
+2. 客户端在 `[0, maxnumber]` 里找 `number` 使哈希匹配，把 `base64url(JSON{salt, challenge, signature, number})`
+   作为 `turnstile_token` 提交
+3. 服务端校验时间窗（5 分钟）、HMAC 签名、哈希，并保证同一个 challenge 只能使用一次（Redis，5 分钟）
+
+特性：三端都能**自动**完成（纯 Kotlin SHA-256 求解，约 0.2~1 秒）；能挡住脚本批量刷量，
+但不区分人机（这是 PoW 类验证的固有限制）。签名密钥从 `IM_JWT_SECRET` 派生，不需要新增配置。
+
+#### Cloudflare Turnstile（turnstile）
+
+- **Web**：内嵌 Turnstile 小组件
+- **Android / 桌面**：原生端没有 DOM，走**托管验证页 + 应用内嵌 WebView + 轮询**：
+  1. 客户端 `POST /v1/turnstile/session` 建会话，拿到验证页地址
+  2. 在**应用内嵌的 WebView** 里打开 `/v1/turnstile/verify?id=…`（与站点同源，页面里跑的是真正的 Turnstile 小组件）：
+     Android 用系统内置 `android.webkit.WebView`（零依赖）；桌面用 `ca.weblite:webview`
+     （约 2MB，封装系统 WebView：macOS WKWebView / Windows WebView2 / Linux WebKitGTK）。
+     系统 WebView 不可用时（如 Linux 没装 WebKitGTK）退回「系统浏览器打开验证页」
+  3. 验证成功后页面把 token 交回服务端；客户端轮询 `GET /v1/turnstile/session/{id}` 一次性取走
+  4. 拿到的 token 与 Web 端一致，直接走原有登录 / 注册接口
+
+会话 10 分钟过期、token 取出即删（只给一次）、id 为 128 位随机数。验证页地址由
+`IM_PUBLIC_BASE_URL`（或反代的 `X-Forwarded-Host`）生成，**生产环境要配好站点对外地址**。
+登录 / 注册时先弹出一个内嵌 WebView 对话框，完成验证后自动继续。
+涉及接口：`POST /v1/turnstile/session`、`GET|POST /v1/turnstile/verify`、`GET /v1/turnstile/session/{id}`。
+
 ### 通行密钥（Passkey / WebAuthn）
 
 先配好站点对外地址（**必需**，RP ID / origin 与它绑定）：
@@ -298,7 +340,9 @@ E2E 需预注册 `alice` / `bob`（密码 `secret1`）；服务端不在默认�
 - **多副本必须给每个实例设不同的 `IM_NODE_ID`**，否则雪花 ID 碰撞
 - **桌面端无视频**：侧车只做音频（Rust + libwebrtc），视频要另走内嵌浏览器或帧传输
 - **Android / 桌面不支持通行密钥**（需 Credential Manager + Digital Asset Links / 无系统 API）
-- **Android/桌面端 Turnstile 是空实现**：站点一旦开启 Turnstile，这两端将无法注册登录
+- **Turnstile 模式下 Android/桌面端依赖 WebView**：Android 用系统内置 WebView；桌面用系统 WebView 运行时
+  （Linux 需 WebKitGTK、Windows 需 WebView2），缺失时退回系统浏览器完成验证；离线环境无法完成。
+  不想依赖这些时，站点可改用「内建工作量证明（pow）」模式：三端自动完成、无第三方、无 WebView
 - 通话信令（`CallSignal`）自身没有失败应答，忙/拒接仍靠 `CALL_BUSY` / `CALL_REJECT` 表达
 - 服务端没有「已读回执」下行帧，只有客户端 → 服务端的 `MsgRead`
 - 朋友圈按 `moment.id`（雪花，字典序）分页，2031 年前等价于时间序

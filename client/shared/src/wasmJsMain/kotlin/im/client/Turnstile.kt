@@ -130,3 +130,5 @@ actual fun hideTurnstileWidget(containerId: String) {
     } catch (_: Throwable) {
     }
 }
+
+actual val turnstileUsesHostedFlow: Boolean = false
