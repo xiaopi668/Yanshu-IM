@@ -69,6 +69,7 @@ fun ContactsView(client: ImClient, onOpenChat: (peerUid: String) -> Unit) {
                 placeholder = { Text("输入雁书号") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
+                shape = MaterialTheme.shapes.medium,
             )
             Spacer(Modifier.width(8.dp))
             Button(
@@ -206,7 +207,7 @@ fun ContactsView(client: ImClient, onOpenChat: (peerUid: String) -> Unit) {
                     AlertDialog(
                         onDismissRequest = { editRemark = false },
                         title = { Text("设置备注") },
-                        text = { OutlinedTextField(remark, { remark = it }, singleLine = true) },
+                        text = { OutlinedTextField(remark, { remark = it }, singleLine = true, shape = MaterialTheme.shapes.medium) },
                         confirmButton = {
                             TextButton(onClick = {
                                 scope.launch {
@@ -302,7 +303,8 @@ fun MomentsView(client: ImClient) {
 fun MomentCard(client: ImClient, moment: im.client.api.MomentResp, onChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
     var commentInput by remember { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
+    // M3E 卡片：20dp 圆角（m3e-canvas card 规格）
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(moment.nickname, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -396,6 +398,7 @@ fun MomentCard(client: ImClient, moment: im.client.api.MomentResp, onChanged: ()
                     placeholder = { Text("评论…", style = MaterialTheme.typography.labelSmall) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 TextButton(
                     enabled = commentInput.isNotBlank(),
@@ -428,7 +431,7 @@ fun MomentComposer(client: ImClient, onDone: () -> Unit) {
         title = { Text("发动态") },
         text = {
             Column {
-                OutlinedTextField(text, { text = it }, placeholder = { Text("这一刻的想法…") }, minLines = 3)
+                OutlinedTextField(text, { text = it }, placeholder = { Text("这一刻的想法…") }, minLines = 3, shape = MaterialTheme.shapes.medium)
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
@@ -449,7 +452,7 @@ fun MomentComposer(client: ImClient, onDone: () -> Unit) {
                         },
                     ) { Text("添加图片 (${keys.size})") }
                     Spacer(Modifier.weight(1f))
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+                    if (busy) M3ELoadingIndicator(size = 28.dp)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
             }
@@ -515,7 +518,7 @@ fun NetImage(
         } else if (failed) {
             Text("🖼", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            CircularProgressIndicator(Modifier.size(18.dp))
+            M3ELoadingIndicator(size = 28.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -540,6 +543,7 @@ internal fun momentTimeOf(ms: Long): String = im.client.formatChatTime(ms)
 // 与服务端 yidRe 保持一致：^[a-zA-Z][a-zA-Z0-9_-]{4,19}$
 private val yidRegex = Regex("^[a-zA-Z][a-zA-Z0-9_-]{4,19}$")
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ProfileDialog(
     client: ImClient,
@@ -633,17 +637,20 @@ fun ProfileDialog(
                 OutlinedTextField(
                     nickname, { nickname = it },
                     label = { Text("昵称") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     username, { username = it },
                     label = { Text("用户名（登录用）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 if (!yidChanged) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         yid, { yid = it },
                         label = { Text("雁书号") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
                     )
                     Text(
                         if (!yidRegex.matches(yid)) {
@@ -683,42 +690,30 @@ fun ProfileDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(
+                // 7 套预设 + 「跟随系统」在窄屏上放不进一行：FlowRow 自动换行
+                androidx.compose.foundation.layout.FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    // 原写法：Box + clip(CircleShape) + background(hex) + border + clickable —— 
-                    // 一个没有涟漪、没有语义、也不能被键盘聚焦的"假按钮"。
-                    // 现在：IconButton 提供触控面积/涟漪/无障碍语义，Surface 只负责圆形色块。
+                    // M3E 芯片：「色点 + 名字」比纯色点更好认（以前只有无障碍语义能读到颜色名）
                     ACCENT_PRESETS.forEach { (hex, label) ->
                         val selected = accentSeed?.removePrefix("#")?.equals(hex, ignoreCase = true) == true
-                        IconButton(
+                        M3EChip(
+                            text = label,
+                            selected = selected,
+                            leadingColor = parseSeedHex(hex),
+                            size = M3E.ChipSize.XSmall,
                             onClick = { onAccentChange(if (selected) null else hex) },
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(24.dp),
-                                shape = CircleShape,
-                                color = parseSeedHex(hex),
-                                border = if (selected) {
-                                    androidx.compose.foundation.BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface)
-                                } else {
-                                    androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                },
-                            ) {
-                                // 选中态同时用描边表达，并给读屏一个可读的名字
-                                Box(
-                                    Modifier.fillMaxSize().semantics {
-                                        contentDescription = if (selected) "主题色 $label（已选中）" else "主题色 $label"
-                                    },
-                                )
-                            }
-                        }
+                        )
                     }
                     if (accentSeed != null) {
-                        TextButton(onClick = { onAccentChange(null) }) {
-                            Text("跟随系统", style = MaterialTheme.typography.labelMedium)
-                        }
+                        M3EChip(
+                            text = "跟随系统",
+                            selected = false,
+                            size = M3E.ChipSize.XSmall,
+                            onClick = { onAccentChange(null) },
+                        )
                     }
                 }
                 // ---------- 账号安全 ----------
@@ -945,7 +940,7 @@ fun MessageSearchDialog(client: ImClient, onJump: (convId: String) -> Unit, onDi
         title = { Text("搜索消息") },
         text = {
             Column {
-                OutlinedTextField(q, { q = it }, placeholder = { Text("关键词") }, singleLine = true)
+                OutlinedTextField(q, { q = it }, placeholder = { Text("关键词") }, singleLine = true, shape = MaterialTheme.shapes.medium)
                 Spacer(Modifier.height(8.dp))
                 Button(
                     enabled = q.isNotBlank(),
@@ -1035,7 +1030,7 @@ fun GroupInfoDialog(client: ImClient, convId: String, title: String, onLeft: () 
                 Text("群公告", style = MaterialTheme.typography.titleSmall)
                 Text(announcement.ifEmpty { "（未设置）" }, style = MaterialTheme.typography.bodySmall)
                 if (info?.owner_uid == client.myUid || myRole == "admin") {
-                    OutlinedTextField(announcement, { announcement = it }, label = { Text("编辑公告") }, minLines = 2)
+                    OutlinedTextField(announcement, { announcement = it }, label = { Text("编辑公告") }, minLines = 2, shape = MaterialTheme.shapes.medium)
                     TextButton(onClick = {
                         scope.launch { client.api.setAnnouncement(client.myToken, convId, announcement) }
                     }) { Text("保存公告") }
@@ -1069,6 +1064,7 @@ fun GroupInfoDialog(client: ImClient, convId: String, title: String, onLeft: () 
                     OutlinedTextField(
                         newId, { newId = it },
                         placeholder = { Text("成员 UID") }, singleLine = true, modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.medium,
                     )
                     TextButton(
                         enabled = newId.isNotBlank(),
@@ -1122,6 +1118,7 @@ fun ChangePasswordDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -1130,6 +1127,7 @@ fun ChangePasswordDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -1138,6 +1136,7 @@ fun ChangePasswordDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -1221,6 +1220,7 @@ fun ChangeEmailDialog(
                     label = { Text("邮箱") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1229,6 +1229,7 @@ fun ChangeEmailDialog(
                         label = { Text("验证码") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.medium,
                     )
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(
@@ -1397,6 +1398,7 @@ fun TotpSetupDialog(
                         label = { Text("6 位验证码") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1543,6 +1545,7 @@ fun TotpDisableDialog(
                     label = { Text("验证码或恢复码") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 err?.let {
                     Spacer(Modifier.height(8.dp))

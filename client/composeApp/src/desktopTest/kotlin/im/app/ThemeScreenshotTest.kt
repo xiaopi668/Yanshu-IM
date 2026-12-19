@@ -132,7 +132,7 @@ class ThemeScreenshotTest {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                                .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
@@ -145,7 +145,7 @@ class ThemeScreenshotTest {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                                .clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
@@ -171,17 +171,48 @@ class ThemeScreenshotTest {
                             ),
                         )
                         Spacer(Modifier.width(8.dp))
-                        FilledIconButton(onClick = {}, modifier = Modifier.size(44.dp)) {
+                        M3EIconButton(onClick = {}, variant = M3EIconButtonVariant.Filled) {
                             Text("➤")
                         }
                     }
+
+                    Spacer(Modifier.height(18.dp))
+                    // M3 Expressive 组件区（按 lnkiai/m3e-canvas 的规格）：按钮三档 / 芯片 / 搜索条 / 加载指示器
+                    Text("M3 Expressive", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        M3EButton("小", onClick = {}, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Small)
+                        M3EButton("中（56dp）", onClick = {}, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Medium)
+                        M3EButton("Tonal", onClick = {}, variant = M3EButtonVariant.Tonal, size = M3E.ButtonSize.Small)
+                        M3EButton("Outlined", onClick = {}, variant = M3EButtonVariant.Outlined, size = M3E.ButtonSize.Small)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        M3EChip("紫", selected = false, onClick = {}, size = M3E.ChipSize.XSmall,
+                            leadingColor = Color(0xFF6750A4))
+                        M3EChip("蓝", selected = true, onClick = {}, size = M3E.ChipSize.XSmall,
+                            leadingColor = Color(0xFF0B57D0))
+                        M3EChip("绿", selected = false, onClick = {}, size = M3E.ChipSize.XSmall,
+                            leadingColor = Color(0xFF2E6A45))
+                        M3ELoadingIndicator(size = 36.dp)
+                        M3ELoadingIndicator(size = 48.dp, contained = true)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    M3ESearchPill("搜索消息", onClick = {}, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
     }
 
     private fun render(name: String, dark: Boolean) {
-        val scene = ImageComposeScene(width = 900, height = 780, density = Density(1f)) {
+        val scene = ImageComposeScene(width = 900, height = 1120, density = Density(1f)) {
             gallery(dark)()
         }
         val image = scene.render()

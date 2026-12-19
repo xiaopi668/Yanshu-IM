@@ -337,13 +337,13 @@ fun MainScreen(
                     "moments" -> MomentsView(client)
                     else -> {
                         var showSearch by remember { mutableStateOf(false) }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                            OutlinedButton(
+                        // M3E 搜索条：56dp 高、28dp 圆角（m3e-canvas 的 searchBar 规格）
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            M3ESearchPill(
+                                text = "搜索消息",
                                 onClick = { showSearch = true },
                                 modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(vertical = 8.dp),
-                                shape = RoundedCornerShape(10.dp),
-                            ) { Text("搜索消息", style = MaterialTheme.typography.labelMedium) }
+                            )
                         }
                         ConversationList(client, selected) { selected = it }
                         if (showSearch) {
@@ -451,8 +451,12 @@ fun IncomingCallOverlay(peer: String, onAccept: () -> Unit, onReject: () -> Unit
         onDismissRequest = onReject,
         title = { Text("来电 · $peer") },
         text = { Text("对方邀请你进行音视频通话") },
-        confirmButton = { Button(onClick = onAccept) { Text("接听") } },
-        dismissButton = { OutlinedButton(onClick = onReject) { Text("拒绝") } },
+        confirmButton = {
+            M3EButton("接听", onClick = onAccept, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Small)
+        },
+        dismissButton = {
+            M3EButton("拒绝", onClick = onReject, variant = M3EButtonVariant.Outlined, size = M3E.ButtonSize.Small)
+        },
     )
 }
 
@@ -469,7 +473,7 @@ fun CallingOverlay(peer: String, onCancel: () -> Unit) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("正在呼叫 $peer …", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(24.dp))
-                Button(onClick = onCancel) { Text("取消") }
+                M3EButton("取消", onClick = onCancel, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Small)
             }
         }
     }
@@ -628,7 +632,8 @@ fun InCallOverlay(
 
                 if (media == CallMediaState.Connecting) {
                     Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    // M3E 形状变形的加载指示器（连接中）
+                    M3ELoadingIndicator(size = 40.dp, color = scheme.inverseOnSurface)
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -641,59 +646,70 @@ fun InCallOverlay(
                 ) {
                     // 免提：只有该平台真的能切音频路由时才出现（Web 由浏览器决定，桌面没有媒体面）
                     if (CallMediaExtras.speakerSupported) {
-                        FilledTonalButton(
+                        // 文案是「点了会切到哪儿」，不是「现在在哪儿」——
+                        // 和系统电话里的免提键一致，免得用户以为它是个状态指示
+                        M3EButton(
+                            text = if (speakerOn) "听筒" else "免提",
                             onClick = { CallMediaExtras.toggleSpeaker() },
+                            variant = M3EButtonVariant.Tonal,
+                            size = M3E.ButtonSize.Small,
                             // 没接通时切路由没有意义，也避免和入会时的默认路由打架
                             enabled = media == CallMediaState.Connected,
-                        ) {
-                            // 文案是「点了会切到哪儿」，不是「现在在哪儿」——
-                            // 和系统电话里的免提键一致，免得用户以为它是个状态指示
-                            Text(if (speakerOn) "听筒" else "免提")
-                        }
+                        )
                     }
                     // 静音只在真正接通后有意义
-                    FilledTonalButton(
+                    M3EButton(
+                        text = if (muted) "取消静音" else "静音",
                         onClick = onToggleMute,
+                        variant = M3EButtonVariant.Tonal,
+                        size = M3E.ButtonSize.Small,
                         enabled = media == CallMediaState.Connected,
-                    ) {
-                        Text(if (muted) "取消静音" else "静音")
-                    }
+                    )
                     // 摄像头开关：只有能出画面的平台才显示
                     if (videoSupported) {
-                        FilledTonalButton(
+                        M3EButton(
+                            text = if (videoOn) "关摄像头" else "开摄像头",
                             onClick = onToggleVideo,
+                            variant = M3EButtonVariant.Tonal,
+                            size = M3E.ButtonSize.Small,
                             enabled = media == CallMediaState.Connected,
-                        ) {
-                            Text(if (videoOn) "关摄像头" else "开摄像头")
-                        }
+                        )
                     }
                     // 翻转前后摄像头。三个前置条件缺一不可：
                     // - 该端真的支持切换（桌面不算，文档 §6.7：不要假装支持）
                     // - 已经接通、且本地预览开着（没开摄像头时切换是无操作）
                     // - 没有「不可切换」的原因（只有一颗摄像头时置灰 + 上方文案说明）
                     if (videoSupported && cameraSwitchable) {
-                        FilledTonalButton(
+                        M3EButton(
+                            "翻转",
                             onClick = onSwitchCamera,
+                            variant = M3EButtonVariant.Tonal,
+                            size = M3E.ButtonSize.Small,
                             enabled = media == CallMediaState.Connected &&
                                 videoOn && cameraSwitchHint.isBlank(),
-                        ) {
-                            Text("翻转")
-                        }
+                        )
                     }
                     // 镜像只影响本地预览小窗（发布出去的流不镜像，否则对方看到的字是反的），
                     // 所以只在本地画面可见时出现。文案按「点了会变成什么」写，与免提键一致。
                     if (videoSupported && videoOn && !videoBlocked) {
-                        FilledTonalButton(
+                        M3EButton(
+                            text = if (mirrorOn) "取消镜像" else "镜像",
                             onClick = onToggleMirror,
+                            variant = M3EButtonVariant.Tonal,
+                            size = M3E.ButtonSize.Small,
                             enabled = media == CallMediaState.Connected,
-                        ) {
-                            Text(if (mirrorOn) "取消镜像" else "镜像")
-                        }
+                        )
                     }
-                    Button(
+                    M3EButton(
+                        "挂断",
                         onClick = onHangUp,
-                        colors = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError),
-                    ) { Text("挂断") }
+                        variant = M3EButtonVariant.Filled,
+                        size = M3E.ButtonSize.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.error,
+                            contentColor = scheme.onError,
+                        ),
+                    )
                 }
             }
         }
@@ -727,9 +743,9 @@ fun NewGroupDialog(client: ImClient, onCreated: (Conversation) -> Unit, onDismis
         title = { Text("新建群聊") },
         text = {
             Column {
-                OutlinedTextField(groupName, { groupName = it }, label = { Text("群名称") }, singleLine = true)
+                OutlinedTextField(groupName, { groupName = it }, label = { Text("群名称") }, singleLine = true, shape = MaterialTheme.shapes.medium)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(peerInput, { peerInput = it }, label = { Text("成员 UID") }, singleLine = true)
+                OutlinedTextField(peerInput, { peerInput = it }, label = { Text("成员 UID") }, singleLine = true, shape = MaterialTheme.shapes.medium)
                 error?.let {
                     Spacer(Modifier.height(4.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -778,11 +794,12 @@ fun ConversationList(client: ImClient, selected: Conversation?, onSelect: (Conve
             val isSel = selected?.id == conv.id
             val title = conv.title.ifEmpty { conv.id.takeLast(8) }
             val unread = (conv.lastSeq - conv.readSeq).coerceAtLeast(0)
+            // 列表项 28dp 圆角（m3e-canvas listItem 规格：R_FULL）
             Surface(
                 color = if (isSel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                 onClick = { onSelect(conv) },
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 // M3 ListItem：leading / headline / supporting / trailing 四段式行版式
                 ListItem(
@@ -1005,11 +1022,12 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                     ),
                 )
                 Spacer(Modifier.width(8.dp))
-                // M3 的 FilledIconButton：圆形填充按钮
-                FilledIconButton(
+                // M3E 图标按钮：48dp 圆形填充（M3 Expressive 里按钮的全图标形态）
+                M3EIconButton(
                     onClick = { doSend() },
                     enabled = input.isNotBlank(),
-                    modifier = Modifier.size(44.dp),
+                    variant = M3EIconButtonVariant.Filled,
+                    size = 48.dp,
                 ) { Text("➤", style = MaterialTheme.typography.titleMedium) }
             }
         }
@@ -1027,9 +1045,10 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
 
 @Composable
 fun MessageBubble(client: ImClient, m: Msg, mine: Boolean) {
-    // 自己的消息尾巴在右下角，对方的在左下角 —— 靠这一处圆角差来区分方向
-    val shape = if (mine) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
-    else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+    // 自己的消息尾巴在右下角，对方的在左下角 —— 靠这一处圆角差来区分方向。
+    // M3E 气泡比 M3 的更大更圆（20dp，尾巴角 6dp）
+    val shape = if (mine) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
+    else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
     // 原写法：Box + clip(自定义 RoundedCornerShape) + background(...) + 手动 border 画气泡。
     // 现在：Surface 承担形状、底色与描边；发送失败时用 Surface 的 onClick 重载拿到涟漪与语义。
     val bubbleColor = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface

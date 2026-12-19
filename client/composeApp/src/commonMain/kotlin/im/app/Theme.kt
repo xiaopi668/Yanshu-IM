@@ -1,10 +1,9 @@
 package im.app
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -15,7 +14,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 
 // ---------- Material You（Material Design 3） ----------
 //
@@ -30,15 +28,13 @@ import androidx.compose.ui.unit.dp
 /** 默认种子：品牌蓝（新 logo 主色） */
 const val DEFAULT_SEED_HEX = "2563EB"
 
-/** 预设主题色（用户可选） */
-val ACCENT_PRESETS = listOf(
-    "2563EB" to "品牌蓝",
-    "00897B" to "青",
-    "6D4C9F" to "紫",
-    "C2185B" to "玫红",
-    "E65100" to "橙",
-    "2E7D32" to "绿",
-)
+/**
+ * 预设主题色（用户可选）。
+ *
+ * 七套预设取自 lnkiai/m3e-canvas 的 PALETTES（紫 / 蓝 / 绿 / 珊瑚 / 琥珀 / 青 / 灰）——
+ * 与仓库的设计面板一致；具体色调仍由 TonalPalette 从种子推导，明暗两套自动生成。
+ */
+val ACCENT_PRESETS = M3E.PALETTE_PRESETS
 
 private const val ERROR_SEED_HEX = "B3261E"
 
@@ -175,29 +171,39 @@ private fun avatarPalette(seedHex: String, dark: Boolean): List<Pair<Color, Colo
 val LocalAvatarPalette = androidx.compose.runtime.compositionLocalOf<List<Pair<Color, Color>>> { emptyList() }
 
 /**
- * 把当前平台字体套到整套 M3 字阶上。
+ * 把当前平台字体套到整套 M3 字阶上，并按 M3 Expressive 的「强调字阶」加重标题与标签。
+ *
+ * 字重取自 lnkiai/m3e-canvas（useWeight：标题/标签的 strong 值）：
+ * 标题 600、标签 600、展示字 500、正文 Large 500。M3 默认值偏细（标题 500、标签 500），
+ * 强调后层次才拉得开 —— 小屏上更明显。
+ *
  * Compose 没有「全局默认字体」这种开关，只能逐个 TextStyle 覆盖 —— 但只在这里写一次。
  */
-private fun androidx.compose.material3.Typography.withFamily(f: FontFamily?): androidx.compose.material3.Typography {
-    if (f == null) return this
-    fun androidx.compose.ui.text.TextStyle.c() = copy(fontFamily = f)
-    return androidx.compose.material3.Typography(
-        displayLarge = displayLarge.c(), displayMedium = displayMedium.c(), displaySmall = displaySmall.c(),
-        headlineLarge = headlineLarge.c(), headlineMedium = headlineMedium.c(), headlineSmall = headlineSmall.c(),
-        titleLarge = titleLarge.c(), titleMedium = titleMedium.c(), titleSmall = titleSmall.c(),
-        bodyLarge = bodyLarge.c(), bodyMedium = bodyMedium.c(), bodySmall = bodySmall.c(),
-        labelLarge = labelLarge.c(), labelMedium = labelMedium.c(), labelSmall = labelSmall.c(),
+private fun emphasizedTypography(f: FontFamily?): Typography {
+    val base = Typography()
+    fun androidx.compose.ui.text.TextStyle.style(weight: androidx.compose.ui.text.font.FontWeight) =
+        copy(fontFamily = f ?: fontFamily, fontWeight = weight)
+    return Typography(
+        displayLarge = base.displayLarge.style(androidx.compose.ui.text.font.FontWeight.Medium),
+        displayMedium = base.displayMedium.style(androidx.compose.ui.text.font.FontWeight.Medium),
+        displaySmall = base.displaySmall.style(androidx.compose.ui.text.font.FontWeight.Medium),
+        headlineLarge = base.headlineLarge.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        headlineMedium = base.headlineMedium.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        headlineSmall = base.headlineSmall.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        titleLarge = base.titleLarge.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        titleMedium = base.titleMedium.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        titleSmall = base.titleSmall.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        bodyLarge = base.bodyLarge.style(androidx.compose.ui.text.font.FontWeight.Medium),
+        bodyMedium = base.bodyMedium.style(androidx.compose.ui.text.font.FontWeight.Normal),
+        bodySmall = base.bodySmall.style(androidx.compose.ui.text.font.FontWeight.Normal),
+        labelLarge = base.labelLarge.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        labelMedium = base.labelMedium.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
+        labelSmall = base.labelSmall.style(androidx.compose.ui.text.font.FontWeight.SemiBold),
     )
 }
 
-/** M3 标准圆角档位 */
-private val YanshuShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(28.dp),
-)
+/** M3 Expressive 圆角档位（映射见 [M3E.Shapes]） */
+private val YanshuShapes = M3E.Shapes
 
 /**
  * 全局主题。
@@ -232,9 +238,7 @@ fun YanshuTheme(
 
         is AppFontState.Ready -> {
             val family = fontState.family
-            val typography = remember(family) {
-                androidx.compose.material3.Typography().withFamily(family)
-            }
+            val typography = remember(family) { emphasizedTypography(family) }
             androidx.compose.runtime.CompositionLocalProvider(LocalAvatarPalette provides avatar) {
                 MaterialTheme(
                     colorScheme = scheme,

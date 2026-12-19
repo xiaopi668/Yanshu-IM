@@ -325,10 +325,15 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                     }
 
                     Spacer(Modifier.height(24.dp))
-                    if (!isRegister) Button(
+                    // M3E 主按钮：56dp 高（Medium 档）、药丸形，按下时形状收成圆角矩形
+                    if (!isRegister) M3EButton(
+                        text = if (busy) "登录中…" else "登录",
                         // 站点开了人机验证时，没拿到令牌就禁用：服务端 /v1/login 会校验它，
                         // 让用户点下去只会得到一句「请完成人机验证」而无从下手。
                         enabled = !busy && !turnstilePending,
+                        variant = M3EButtonVariant.Filled,
+                        size = M3E.ButtonSize.Medium,
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             busy = true; error = null; tip = null
                             scope.launch {
@@ -357,16 +362,18 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                 busy = false
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                    ) { Text(if (busy) "登录中…" else "登录", style = MaterialTheme.typography.titleSmall) }
+                    )
 
                     // 通行密钥登录：只在「服务端配了 RP + 当前平台支持」时出现。
                     // 这是无用户名（discoverable）流程：不用先填账号，验证器自己挑凭据。
                     if (!isRegister && siteCfg?.passkey_enabled == true && passkeyOk) {
                         Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
+                        M3EButton(
+                            text = "使用通行密钥登录",
                             enabled = !busy,
+                            variant = M3EButtonVariant.Outlined,
+                            size = M3E.ButtonSize.Medium,
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 busy = true; error = null; tip = null
                                 scope.launch {
@@ -399,9 +406,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CircleShape,
-                        ) { Text("使用通行密钥登录", style = MaterialTheme.typography.titleSmall) }
+                        )
                     }
 
                     // 忘记密码：站点没开邮箱服务时没有任何可自助的通道，
@@ -421,7 +426,11 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                     }
 
                     if (isRegister && canRegister) {
-                        OutlinedButton(
+                        M3EButton(
+                            text = "注册并登录",
+                            variant = M3EButtonVariant.Tonal,
+                            size = M3E.ButtonSize.Medium,
+                            modifier = Modifier.fillMaxWidth(),
                             enabled = !busy && !turnstilePending && username.isNotBlank() && password.isNotBlank(),
                             onClick = {
                                 // 先本地校验：站点要求邮箱验证时，缺邮箱或验证码直接提示，
@@ -430,7 +439,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                     (email.isBlank() || emailCode.isBlank())
                                 ) {
                                     error = "本站要求邮箱验证：请填写邮箱并填入收到的验证码"
-                                    return@OutlinedButton
+                                    return@M3EButton
                                 }
                                 busy = true; error = null; tip = null
                                 scope.launch {
@@ -455,9 +464,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                     busy = false
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CircleShape,
-                        ) { Text("注册并登录", style = MaterialTheme.typography.titleSmall) }
+                        )
                     }
 
                     // 登录 / 注册切换。站点关闭注册时不提供「去注册」，
@@ -486,7 +493,11 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                         OrDivider()
                         Spacer(Modifier.height(16.dp))
                         providers.forEach { p ->
-                            OutlinedButton(
+                            M3EButton(
+                                text = "使用 ${p.name} 登录",
+                                variant = M3EButtonVariant.Tonal,
+                                size = M3E.ButtonSize.Small,
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     scope.launch {
                                         busy = true
@@ -513,9 +524,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = CircleShape,
-                            ) { Text("使用 ${p.name} 登录") }
+                            )
                         }
                         if (oidcManual) {
                             Spacer(Modifier.height(8.dp))
@@ -528,8 +537,12 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                             Spacer(Modifier.height(8.dp))
                             AuthField(oidcToken, { oidcToken = it }, "OIDC Token")
                             Spacer(Modifier.height(8.dp))
-                            FilledTonalButton(
+                            M3EButton(
+                                text = "完成 OIDC 登录",
                                 enabled = oidcToken.isNotBlank() && !busy,
+                                variant = M3EButtonVariant.Filled,
+                                size = M3E.ButtonSize.Small,
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     scope.launch {
                                         busy = true
@@ -540,9 +553,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = CircleShape,
-                            ) { Text("完成 OIDC 登录") }
+                            )
                         }
                     }
 
@@ -624,7 +635,8 @@ private fun AuthField(
         maxLines = 1,
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         trailingIcon = trailing,
-        shape = MaterialTheme.shapes.extraSmall,
+        // M3E 输入框圆角 16dp（m3e-canvas textField 规格；M3 默认只有 4dp，太「方」）
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -749,6 +761,7 @@ private fun ResetPasswordDialog(
                     label = { Text("账号绑定的邮箱") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -757,6 +770,7 @@ private fun ResetPasswordDialog(
                         label = { Text("验证码") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.medium,
                     )
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(
@@ -787,6 +801,7 @@ private fun ResetPasswordDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -795,6 +810,7 @@ private fun ResetPasswordDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(

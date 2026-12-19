@@ -1,7 +1,12 @@
 package im.app
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -118,37 +123,64 @@ fun StatusPill(state: ConnState, modifier: Modifier = Modifier) {
 }
 
 /**
- * 顶层切换（聊天 / 通讯录 / 朋友圈）。
+ * 顶层切换（聊天 / 通讯录 / 朋友圈）—— M3 Expressive 的「连接按钮组」。
  *
- * 用 M3 的 SingleChoiceSegmentedButtonRow + SegmentedButton（药丸形连体按钮组）。
- * 原写法是自绘「一条底 + 选中方块」：看着像，但拿不到涟漪、指示器动画与无障碍语义，
- * 未选中段还会出现整块方角 hover 底色。
+ * 与 M3 自带 SegmentedButton 的差别（对照 lnkiai/m3e-canvas 的 GAP / R_FULL / R_INNER）：
+ * - 段与段之间留 3dp 间隙；外侧两端是药丸（28dp），接缝的内角收成 8dp；
+ * - 选中的那段是整颗药丸并带 ✓（M3 Expressive 用勾选表达「当前项」）；
+ * - 切换时圆角用弹簧过渡 —— 形状从「连体的一段」长成药丸，而不是直接跳。
+ *
+ * 不用 SingleChoiceSegmentedButtonRow：它的段紧贴、没有间隙，选中也不会变成整颗药丸，
+ * 与 Material 3 Expressive 的形态对不上。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SegmentedRow(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    // M3 的 SegmentedButton：一组连在一起的药丸按钮，选中段用 tonal 底色。
-    // 比 PrimaryTabRow 更贴合这个场景 —— TabRow 的指示器是一条方头细线，
-    // 未选中段还会有整块方角 hover 底色，和 Material You 的圆润观感不搭。
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-        space = 0.dp,
+    // 深色模式下用 primary（亮色）做选中底 —— 对应 M3E 深色主题里那颗亮色药丸；
+    // 浅色模式用 primaryContainer（浅底深字），两种模式下都是「选中项最醒目」
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val outer = 28.dp   // R_FULL：连接组的外角
+    val inner = 8.dp    // R_INNER：连接组的内角
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { i, (id, label) ->
-            SegmentedButton(
-                selected = selected == id,
+            if (i > 0) Spacer(Modifier.width(3.dp))   // GAP = 3
+            val isSelected = selected == id
+            val first = i == 0
+            val last = i == options.lastIndex
+            val spec = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.6f, stiffness = 380f)
+            val tl by animateDpAsState(if (isSelected || first) outer else inner, spec, label = "seg-tl")
+            val tr by animateDpAsState(if (isSelected || last) outer else inner, spec, label = "seg-tr")
+            val br by animateDpAsState(if (isSelected || last) outer else inner, spec, label = "seg-br")
+            val bl by animateDpAsState(if (isSelected || first) outer else inner, spec, label = "seg-bl")
+            Surface(
                 onClick = { onSelect(id) },
-                shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
-                // 不要勾选图标：只有三个短标签，纯文字更紧凑
-                icon = {},
-                label = {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                    )
+                modifier = Modifier.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(topStart = tl, topEnd = tr, bottomEnd = br, bottomStart = bl),
+                color = when {
+                    isSelected && dark -> MaterialTheme.colorScheme.primary
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
                 },
-            )
+                contentColor = when {
+                    isSelected && dark -> MaterialTheme.colorScheme.onPrimary
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            ) {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isSelected) {
+                        Text("✓", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
         }
     }
 }
