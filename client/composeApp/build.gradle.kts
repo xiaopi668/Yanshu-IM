@@ -220,7 +220,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb)
             packageName = "YanshuIM"
-            packageVersion = "0.1.0"
+            packageVersion = "0.1.1"
             description = "雁书 IM 桌面端"
             vendor = "xiaopi"
             // 本地消息库使用 sqlite-jdbc，需要 java.sql 模块

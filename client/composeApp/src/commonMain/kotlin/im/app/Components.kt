@@ -175,8 +175,12 @@ fun SegmentedRow(options: List<Pair<String, String>>, selected: String, onSelect
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isSelected) {
-                        Text("✓", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            AppIcons.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
                     }
                     Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }

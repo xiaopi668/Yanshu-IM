@@ -134,10 +134,13 @@ fun M3ELoadingIndicator(
         if (contained) drawCircle(color = containerColor, radius = c)
         val pts = M3EShapes.morphed(morph)
         val path = Path()
-        path.moveTo(pts[0] * scale, pts[1] * scale)
+        // 形状点坐标在 [-1, 1] 之间、以原点为中心 —— 必须平移到画布中心再画。
+        // 之前直接把点乘 scale 画在 (0,0) 附近：形状只有左上角 1/4 落在画布里，
+        // 还被 rotate(pivot = center) 绕着画布中心甩来甩去，就是「加载时转的那个东西不对劲」。
+        path.moveTo(c + pts[0] * scale, c + pts[1] * scale)
         var i = 2
         while (i < pts.size) {
-            path.lineTo(pts[i] * scale, pts[i + 1] * scale)
+            path.lineTo(c + pts[i] * scale, c + pts[i + 1] * scale)
             i += 2
         }
         path.close()

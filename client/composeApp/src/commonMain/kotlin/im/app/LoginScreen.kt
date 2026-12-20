@@ -825,7 +825,7 @@ private fun TurnstileSlot(token: String, renderable: Boolean, err: String? = nul
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val (msg, color) = when {
-            token.isNotEmpty() -> "✓ 人机验证通过" to MaterialTheme.colorScheme.primary
+            token.isNotEmpty() -> "人机验证通过" to MaterialTheme.colorScheme.primary
             // 有具体原因就先说原因（错误码 / 域名不匹配 / 网络不通），比笼统的"加载失败"有用得多
             err != null -> err to MaterialTheme.colorScheme.error
             hosted -> "点击登录 / 注册后会弹出人机验证窗口，完成后自动继续" to MaterialTheme.colorScheme.onSurfaceVariant

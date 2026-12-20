@@ -377,7 +377,15 @@ fun MomentCard(client: ImClient, moment: im.client.api.MomentResp, onChanged: ()
                             onChanged()
                         } catch (_: Throwable) {}
                     }
-                }) { Text(if (moment.liked_by_me) "❤ ${moment.likes}" else "♡ ${moment.likes}") }
+                }) {
+                    Icon(
+                        if (moment.liked_by_me) AppIcons.Favorite else AppIcons.FavoriteBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(moment.likes.toString())
+                }
                 Spacer(Modifier.weight(1f))
             }
             if (moment.comments.isNotEmpty()) {
@@ -516,7 +524,12 @@ fun NetImage(
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (failed) {
-            Text("🖼", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(
+                AppIcons.Image,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp),
+            )
         } else {
             M3ELoadingIndicator(size = 28.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

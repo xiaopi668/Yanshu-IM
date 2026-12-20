@@ -917,11 +917,7 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                             if (peer != null) client.callController.startCall(peer, video = false)
                         },
                     ) {
-                        Text(
-                            "📞",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics { contentDescription = "语音通话" },
-                        )
+                        Icon(AppIcons.Call, contentDescription = "语音通话")
                     }
                     // 视频通话：只有能出画面的平台才显示。呼叫即开摄像头，
                     // 对端接听后一旦订阅到视频轨就会渲染（信令里不带视频标记）
@@ -933,11 +929,7 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                                 if (peer != null) client.callController.startCall(peer, video = true)
                             },
                         ) {
-                            Text(
-                                "📹",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.semantics { contentDescription = "视频通话" },
-                            )
+                            Icon(AppIcons.Videocam, contentDescription = "视频通话")
                         }
                     }
                 }
@@ -979,11 +971,7 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                         }
                     },
                 ) {
-                    Text(
-                        "📎",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { contentDescription = "发送附件" },
-                    )
+                    Icon(AppIcons.AttachFile, contentDescription = "发送附件")
                 }
                 Spacer(Modifier.width(4.dp))
                 // M3 filled TextField + pill 形状（Material You 的聊天输入框就是这样）
@@ -1030,7 +1018,7 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                     enabled = input.isNotBlank(),
                     variant = M3EIconButtonVariant.Filled,
                     size = 48.dp,
-                ) { Text("➤", style = MaterialTheme.typography.titleMedium) }
+                ) { Icon(AppIcons.Send, contentDescription = "发送") }
             }
         }
         sendError?.let {
@@ -1121,11 +1109,15 @@ fun AttachmentView(client: ImClient, m: Msg) {
     // 这样消息体里不会出现长期有效的登录 JWT。
     val attKey = att?.url?.takeIf { it.isNotEmpty() }
     val label = when (m.msgType) {
-        MsgType.Image -> att?.name ?: m.text
-        MsgType.File -> "📄 ${att?.name ?: m.text}"
-        MsgType.Audio -> "🎤 ${att?.name ?: m.text}"
-        MsgType.Video -> "🎬 ${att?.name ?: m.text}"
+        MsgType.Image, MsgType.File, MsgType.Audio, MsgType.Video -> att?.name ?: m.text
         else -> m.text
+    }
+    // 文件 / 语音 / 视频的类型图标（矢量图标，不再往文案里拼 emoji）
+    val labelIcon = when (m.msgType) {
+        MsgType.File -> AppIcons.Description
+        MsgType.Audio -> AppIcons.Mic
+        MsgType.Video -> AppIcons.Movie
+        else -> null
     }
     Column {
         // 图片直接内联渲染：点一下看原图。
@@ -1166,7 +1158,18 @@ fun AttachmentView(client: ImClient, m: Msg) {
             }) { Text("查看原图", style = MaterialTheme.typography.labelMedium) }
             return@Column
         }
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            labelIcon?.let {
+                Icon(
+                    it,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+        }
         att?.size?.let {
             Text(
                 formatSize(it),
