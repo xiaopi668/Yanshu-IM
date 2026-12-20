@@ -144,6 +144,17 @@ class ProtoGoldenTest {
     }
 
     @Test
+    fun callGroupInvite() {
+        val g = assertIs<FrameKind.CallSignalFrame>(
+            Frames.decodeFrame(readGolden("call_group_invite"))
+        ).data
+        assertEquals("ab12cd34", g.callId)
+        assertEquals(CallEventType.Invite, g.event)
+        assertEquals("u1", g.text)
+        assertEquals("g_123", g.conversationId)
+    }
+
+    @Test
     fun contactEvents() {
         val req = assertIs<FrameKind.ContactEventFrame>(
             Frames.decodeFrame(readGolden("contact_request"))

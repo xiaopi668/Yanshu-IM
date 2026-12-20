@@ -154,6 +154,9 @@ func main() {
 	mux.Handle("PUT /v1/groups/{id}/announcement", a.authed(a.setAnnouncement))
 	mux.Handle("DELETE /v1/groups/{id}/members/{uid}", a.authed(a.kickMember))
 	mux.Handle("PUT /v1/groups/{id}/roles", a.authed(a.setGroupRole))
+	mux.Handle("PUT /v1/groups/{id}", a.authed(a.renameGroup))
+	mux.Handle("POST /v1/groups/{id}/leave", a.authed(a.leaveGroup))
+	mux.Handle("PUT /v1/groups/{id}/owner", a.authed(a.transferOwner))
 	mux.Handle("POST /v1/conversations/{id}/members", a.authed(a.addMembersEnhanced))
 	mux.Handle("PUT /v1/me/avatar", a.authed(a.setAvatar))
 

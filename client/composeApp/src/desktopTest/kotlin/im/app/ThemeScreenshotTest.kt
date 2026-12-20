@@ -30,6 +30,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -129,16 +130,20 @@ class ThemeScreenshotTest {
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    // 消息气泡：自己的用 primaryContainer，对方的用描边
+                    // 消息气泡：自己的用饱和主色底 + 白字（与 MessageBubble 一致），对方的用描边
+                    val mineDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .background(
+                                    if (mineDark) MaterialTheme.colorScheme.inversePrimary
+                                    else MaterialTheme.colorScheme.primary,
+                                )
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
                             Text("好，那就八点半，我把接口文档先发群里",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = if (mineDark) Color.White else MaterialTheme.colorScheme.onPrimary,
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                     }

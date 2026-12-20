@@ -153,5 +153,6 @@ message CallSignal {
   CallEventType event = 2;
   string room_name = 3;               // LiveKit room（accept 后主叫/被叫都知道）
   string livekit_token = 4;           // 被叫接听时服务端签发的 LiveKit JWT
-  string text = 5;                    // 附加信息（如拒绝原因）
+  string text = 5;                    // 附加信息（如拒绝原因；群邀请时是发起人 UID，挂断时是离开者 UID）
+  string conversation_id = 6;         // 群聊通话：所属群会话 ID（1v1 聊天空着）
 }

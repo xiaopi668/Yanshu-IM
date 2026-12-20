@@ -421,6 +421,23 @@ class Api(private val baseUrl: String) {
             json.encodeToString(mapOf("uid" to uid, "role" to role)), token)
     }
 
+    /** 改群名（群主 / 管理员） */
+    suspend fun renameGroup(token: String, convId: String, name: String) {
+        request<Map<String, Boolean>>("PUT", "/v1/groups/$convId",
+            json.encodeToString(mapOf("name" to name)), token)
+    }
+
+    /** 退出群聊（群主需先转让） */
+    suspend fun leaveGroup(token: String, convId: String) {
+        request<Map<String, Boolean>>("POST", "/v1/groups/$convId/leave", "{}", token)
+    }
+
+    /** 转让群主（仅当前群主） */
+    suspend fun transferGroupOwner(token: String, convId: String, uid: String) {
+        request<Map<String, Boolean>>("PUT", "/v1/groups/$convId/owner",
+            json.encodeToString(mapOf("uid" to uid)), token)
+    }
+
     /** 昵称 + 用户名一起提交（服务端两者都传就都改，只传一个也允许） */
     suspend fun updateProfile(token: String, nickname: String, username: String) {
         val body = json.encodeToString(mapOf("nickname" to nickname, "username" to username))
@@ -525,10 +542,17 @@ data class SearchHitResp(
 )
 
 @Serializable
-data class GroupInfoResp(val id: String, val name: String, val owner_uid: String, val announcement: String = "")
+data class GroupInfoResp(
+    val id: String,
+    val name: String,
+    val owner_uid: String,
+    val announcement: String = "",
+    /** 当前用户在群里的角色：owner / admin / member（旧服务端没有该字段 → 空串，调用方回退） */
+    val my_role: String = "",
+)
 
 @Serializable
-data class GroupMemberResp(val uid: String, val nickname: String)
+data class GroupMemberResp(val uid: String, val nickname: String, val role: String = "")
 
 @Serializable
 data class PasskeyInfo(

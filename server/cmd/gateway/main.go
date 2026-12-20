@@ -237,6 +237,18 @@ func (s *server) callTimeoutLoop() {
 				CallId: sess.CallID, Event: pb.CallEventType_CALL_HANGUP,
 			}}})
 		}
+		// 群聊通话：长时间没有收尾的会话（所有人都掉线了）由服务端清掉
+		for _, gs := range s.call.PollStaleGroupCalls(4 * time.Hour) {
+			frame := &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+				CallId: gs.CallID, Event: pb.CallEventType_CALL_CANCEL, ConversationId: gs.ConversationID,
+			}}}
+			for uid := range gs.Participants {
+				s.hub.SendToUser(uid, frame)
+			}
+			for uid := range gs.Invited {
+				s.hub.SendToUser(uid, frame)
+			}
+		}
 	}
 }
 
@@ -391,6 +403,15 @@ func errorCode(err error) string {
 // handleCallSignal 1v1 通话信令状态机
 func (s *server) handleCallSignal(ctx context.Context, c *conn, sig *pb.CallSignal) {
 	log.Printf("[call] sig from=%s event=%d call=%s text=%s", c.uid, sig.Event, sig.CallId, sig.Text)
+	// 群聊通话：带 conversation_id 的 INVITE 是群通话；后续信令按 call_id 命中群会话
+	if sig.Event == pb.CallEventType_CALL_INVITE && sig.ConversationId != "" {
+		s.handleGroupCallInvite(c, sig)
+		return
+	}
+	if s.call.GroupCall(sig.CallId) != nil {
+		s.handleGroupCallSignal(c, sig)
+		return
+	}
 	switch sig.Event {
 	case pb.CallEventType_CALL_INVITE:
 		if sig.Text == "" { // text 携带被叫 UID
@@ -456,6 +477,102 @@ func (s *server) handleCallSignal(ctx context.Context, c *conn, sig *pb.CallSign
 			s.hub.SendToUser(peer, &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
 				CallId: sig.CallId, Event: pb.CallEventType_CALL_HANGUP,
 			}}})
+		}
+	}
+}
+
+// handleGroupCallInvite 群聊通话邀请。一个群同一时间只有一场群通话：
+// 已有进行中的会话就直接加入（后来的成员点通话即入会），否则新建并通知其他成员响铃。
+func (s *server) handleGroupCallInvite(c *conn, sig *pb.CallSignal) {
+	convID := sig.ConversationId
+	var n int
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM conversation_member WHERE conversation_id=? AND uid=?`, convID, c.uid).Scan(&n); err != nil || n == 0 {
+		return
+	}
+	if sess := s.call.GroupCallOfConversation(convID); sess != nil {
+		token, joined, ok := s.call.JoinGroupCall(sess.CallID, c.uid)
+		if ok {
+			s.sendGroupAccept(c, joined, token)
+		}
+		return
+	}
+	sess := s.call.StartGroupCall(c.uid, convID)
+	rows, err := s.db.Query(`SELECT uid FROM conversation_member WHERE conversation_id=?`, convID)
+	if err != nil {
+		return
+	}
+	var invitees []string
+	for rows.Next() {
+		var uid string
+		if rows.Scan(&uid) == nil && uid != c.uid {
+			invitees = append(invitees, uid)
+		}
+	}
+	rows.Close()
+	s.call.InviteGroupMembers(sess.CallID, invitees)
+	for _, uid := range invitees {
+		s.hub.SendToUser(uid, &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+			CallId: sess.CallID, Event: pb.CallEventType_CALL_INVITE, Text: c.uid, ConversationId: convID,
+		}}})
+	}
+	if token, joined, ok := s.call.JoinGroupCall(sess.CallID, c.uid); ok {
+		s.sendGroupAccept(c, joined, token)
+	}
+}
+
+// sendGroupAccept 把房间与 token 发给一个群通话参与者（发起人 / 接听者 / 后加入者）
+func (s *server) sendGroupAccept(c *conn, sess *call.GroupSession, token string) {
+	if token == "" || sess == nil {
+		return
+	}
+	c.Send(&pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+		CallId: sess.CallID, Event: pb.CallEventType_CALL_ACCEPT,
+		RoomName: sess.RoomName, LivekitToken: token, ConversationId: sess.ConversationID,
+	}}})
+}
+
+// handleGroupCallSignal 群聊通话的后续信令：接听 / 取消 / 离开
+func (s *server) handleGroupCallSignal(c *conn, sig *pb.CallSignal) {
+	sess := s.call.GroupCall(sig.CallId)
+	if sess == nil {
+		return
+	}
+	switch sig.Event {
+	case pb.CallEventType_CALL_ACCEPT:
+		if token, joined, ok := s.call.JoinGroupCall(sig.CallId, c.uid); ok {
+			s.sendGroupAccept(c, joined, token)
+		}
+	case pb.CallEventType_CALL_REJECT:
+		// 群里某一个人不接，不影响其他人响铃/通话
+	case pb.CallEventType_CALL_CANCEL:
+		// 只有发起人取消才结束整场；结束通知发给所有参与者和仍在响铃的人
+		if sess.Caller != c.uid {
+			return
+		}
+		participants, invited := s.call.EndGroupCall(sig.CallId)
+		for _, uid := range append(participants, invited...) {
+			if uid == c.uid {
+				continue
+			}
+			s.hub.SendToUser(uid, &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+				CallId: sig.CallId, Event: pb.CallEventType_CALL_CANCEL, ConversationId: sess.ConversationID,
+			}}})
+		}
+	case pb.CallEventType_CALL_HANGUP:
+		// 某个成员离开：其他人继续通话；最后一个人离开则结束，并让还在响铃的人停止响铃
+		remaining, invited, ended := s.call.LeaveGroupCall(sig.CallId, c.uid)
+		for _, uid := range remaining {
+			s.hub.SendToUser(uid, &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+				CallId: sig.CallId, Event: pb.CallEventType_CALL_HANGUP, Text: c.uid, ConversationId: sess.ConversationID,
+			}}})
+		}
+		if ended {
+			for _, uid := range invited {
+				s.hub.SendToUser(uid, &pb.Frame{Body: &pb.Frame_CallSignal{CallSignal: &pb.CallSignal{
+					CallId: sig.CallId, Event: pb.CallEventType_CALL_CANCEL, ConversationId: sess.ConversationID,
+				}}})
+			}
 		}
 	}
 }

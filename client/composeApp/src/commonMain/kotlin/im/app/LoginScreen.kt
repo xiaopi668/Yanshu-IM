@@ -577,6 +577,9 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                         Spacer(Modifier.height(24.dp))
                         OrDivider()
                         Spacer(Modifier.height(16.dp))
+                        // 多个 OIDC 提供商之间要留间距：每个按钮自己的 36dp 高度撑满整行，
+                        // 不隔开就紧贴在一起（圆角药丸叠成一块，看起来像连体）
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         providers.forEach { p ->
                             M3EButton(
                                 text = "使用 ${p.name} 登录",
@@ -610,6 +613,7 @@ fun LoginScreen(onLoggedIn: (ImClient) -> Unit) {
                                     }
                                 },
                             )
+                        }
                         }
                         if (oidcManual) {
                             Spacer(Modifier.height(8.dp))

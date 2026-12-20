@@ -259,7 +259,8 @@ func (a *apiv1) listMembers(w http.ResponseWriter, r *http.Request, uid string) 
 		return
 	}
 	rows, err := a.db.Query(`
-		SELECT m.uid, u.nickname FROM conversation_member m JOIN user u ON u.uid=m.uid
+		SELECT m.uid, u.nickname, COALESCE(m.role, 'member')
+		FROM conversation_member m JOIN user u ON u.uid=m.uid
 		WHERE m.conversation_id=?`, convID)
 	if err != nil {
 		fail(w, 500, err)
@@ -269,11 +270,12 @@ func (a *apiv1) listMembers(w http.ResponseWriter, r *http.Request, uid string) 
 	type member struct {
 		UID      string `json:"uid"`
 		Nickname string `json:"nickname"`
+		Role     string `json:"role"`
 	}
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if err := rows.Scan(&m.UID, &m.Nickname); err != nil {
+		if err := rows.Scan(&m.UID, &m.Nickname, &m.Role); err != nil {
 			fail(w, 500, err)
 			return
 		}
@@ -878,6 +880,13 @@ func (a *apiv1) groupRole(convID, uid string) (string, error) {
 	return role, err
 }
 
+// nickOf 取昵称（系统消息里给人看的名字）；查不到就返回空串，由调用方回退到 UID 尾号
+func (a *apiv1) nickOf(uid string) string {
+	var n string
+	_ = a.db.QueryRow(`SELECT nickname FROM user WHERE uid=?`, uid).Scan(&n)
+	return n
+}
+
 // setAnnouncement 仅 owner/admin
 func (a *apiv1) setAnnouncement(w http.ResponseWriter, r *http.Request, uid string) {
 	convID := r.PathValue("id")
@@ -901,18 +910,23 @@ func (a *apiv1) setAnnouncement(w http.ResponseWriter, r *http.Request, uid stri
 		fail(w, 500, err)
 		return
 	}
+	// 群里留一条系统消息，不然公告改了其他人不知道
+	a.sendGroupSystemMsg(convID, uid, map[string]any{
+		"type": "announcement_updated", "by": uid, "by_name": a.nickOf(uid),
+	})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// groupInfo 群信息（含公告），成员可见
+// groupInfo 群信息（含公告与当前用户角色），成员可见
 func (a *apiv1) getGroupInfo(w http.ResponseWriter, r *http.Request, uid string) {
 	convID := r.PathValue("id")
-	if _, err := a.groupRole(convID, uid); err != nil {
+	myRole, err := a.groupRole(convID, uid)
+	if err != nil {
 		fail(w, 403, err)
 		return
 	}
 	var name, owner, announcement string
-	err := a.db.QueryRow(
+	err = a.db.QueryRow(
 		`SELECT name, owner_uid, COALESCE(announcement,'') FROM group_info WHERE group_id=?`, convID).
 		Scan(&name, &owner, &announcement)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -923,7 +937,9 @@ func (a *apiv1) getGroupInfo(w http.ResponseWriter, r *http.Request, uid string)
 		fail(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"id": convID, "name": name, "owner_uid": owner, "announcement": announcement})
+	writeJSON(w, 200, map[string]string{
+		"id": convID, "name": name, "owner_uid": owner, "announcement": announcement, "my_role": myRole,
+	})
 }
 
 // kickMember 踢人：owner/admin 可踢，不能踢 owner
@@ -952,7 +968,7 @@ func (a *apiv1) kickMember(w http.ResponseWriter, r *http.Request, uid string) {
 		fail(w, 500, err)
 		return
 	}
-	a.sendGroupSystemMsg(convID, uid, map[string]any{"type": "member_kicked", "uid": target})
+	a.sendGroupSystemMsg(convID, uid, map[string]any{"type": "member_kicked", "uid": target, "name": a.nickOf(target)})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -980,11 +996,24 @@ func (a *apiv1) setGroupRole(w http.ResponseWriter, r *http.Request, uid string)
 		fail(w, 400, errors.New("role must be admin/member"))
 		return
 	}
+	targetRole, terr := a.groupRole(convID, req.UID)
+	if terr != nil {
+		fail(w, 404, errors.New("目标不是群成员"))
+		return
+	}
+	if targetRole == "owner" {
+		fail(w, 400, errors.New("不能修改群主的角色"))
+		return
+	}
 	if _, err := a.db.Exec(`UPDATE conversation_member SET role=? WHERE conversation_id=? AND uid=?`,
 		req.Role, convID, req.UID); err != nil {
 		fail(w, 500, err)
 		return
 	}
+	a.sendGroupSystemMsg(convID, uid, map[string]any{
+		"type": "role_changed", "uid": req.UID, "name": a.nickOf(req.UID),
+		"role": req.Role, "by": uid, "by_name": a.nickOf(uid),
+	})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -1018,9 +1047,118 @@ func (a *apiv1) addMembersEnhanced(w http.ResponseWriter, r *http.Request, uid s
 		}
 		aff, _ := res.RowsAffected()
 		if aff > 0 {
-			a.sendGroupSystemMsg(convID, uid, map[string]any{"type": "member_added", "uid": m, "by": uid})
+			a.sendGroupSystemMsg(convID, uid, map[string]any{
+				"type": "member_added", "uid": m, "name": a.nickOf(m), "by": uid, "by_name": a.nickOf(uid),
+			})
 		}
 	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// renameGroup 改群名：owner/admin
+func (a *apiv1) renameGroup(w http.ResponseWriter, r *http.Request, uid string) {
+	convID := r.PathValue("id")
+	role, err := a.groupRole(convID, uid)
+	if err != nil {
+		fail(w, 403, err)
+		return
+	}
+	if role != "owner" && role != "admin" {
+		fail(w, 403, errors.New("only owner/admin"))
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 30 {
+		fail(w, 400, errors.New("群名称不能为空，且不超过 30 个字"))
+		return
+	}
+	res, err := a.db.Exec(`UPDATE group_info SET name=? WHERE group_id=?`, name, convID)
+	if err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		fail(w, 404, errors.New("群不存在"))
+		return
+	}
+	a.sendGroupSystemMsg(convID, uid, map[string]any{
+		"type": "group_renamed", "name": name, "by": uid, "by_name": a.nickOf(uid),
+	})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// leaveGroup 退出群聊：群主需先把群主转让给别人（否则群里没人能管理）
+func (a *apiv1) leaveGroup(w http.ResponseWriter, r *http.Request, uid string) {
+	convID := r.PathValue("id")
+	role, err := a.groupRole(convID, uid)
+	if err != nil {
+		fail(w, 403, err)
+		return
+	}
+	if role == "owner" {
+		fail(w, 400, errors.New("群主需先转让群主后才能退出群聊"))
+		return
+	}
+	if _, err := a.db.Exec(`DELETE FROM conversation_member WHERE conversation_id=? AND uid=?`, convID, uid); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	a.sendGroupSystemMsg(convID, uid, map[string]any{
+		"type": "member_left", "uid": uid, "name": a.nickOf(uid),
+	})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// transferOwner 转让群主：仅当前群主；原群主降为普通成员
+func (a *apiv1) transferOwner(w http.ResponseWriter, r *http.Request, uid string) {
+	convID := r.PathValue("id")
+	role, err := a.groupRole(convID, uid)
+	if err != nil {
+		fail(w, 403, err)
+		return
+	}
+	if role != "owner" {
+		fail(w, 403, errors.New("only owner"))
+		return
+	}
+	var req struct {
+		UID string `json:"uid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, 400, err)
+		return
+	}
+	target := strings.TrimSpace(req.UID)
+	if target == "" || target == uid {
+		fail(w, 400, errors.New("请选择一个其他成员"))
+		return
+	}
+	if _, err := a.groupRole(convID, target); err != nil {
+		fail(w, 404, errors.New("目标不是群成员"))
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE conversation_member SET role='member' WHERE conversation_id=? AND uid=?`, convID, uid); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE conversation_member SET role='owner' WHERE conversation_id=? AND uid=?`, convID, target); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE group_info SET owner_uid=? WHERE group_id=?`, target, convID); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	a.sendGroupSystemMsg(convID, uid, map[string]any{
+		"type": "owner_transferred", "uid": target, "name": a.nickOf(target), "by": uid, "by_name": a.nickOf(uid),
+	})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

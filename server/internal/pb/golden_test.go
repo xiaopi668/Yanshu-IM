@@ -84,6 +84,9 @@ func goldenCases() []goldenCase {
 		{Name: "call_timeout", Frame: &Frame{Body: &Frame_CallSignal{CallSignal: &CallSignal{
 			CallId: "ab12cd34", Event: CallEventType_CALL_TIMEOUT,
 		}}}},
+		{Name: "call_group_invite", Frame: &Frame{Body: &Frame_CallSignal{CallSignal: &CallSignal{
+			CallId: "ab12cd34", Event: CallEventType_CALL_INVITE, Text: "u1", ConversationId: "g_123",
+		}}}},
 		{Name: "contact_request", Frame: &Frame{Body: &Frame_ContactEvent{ContactEvent: &ContactEvent{
 			Type: "request", RequestId: "r-1", FromUid: "u9", Yid: "alice01",
 			Nickname: "Alice", Message: "我是 Alice",

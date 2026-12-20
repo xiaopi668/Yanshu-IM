@@ -65,6 +65,8 @@ data class CallSignalData(
     val roomName: String = "",
     val livekitToken: String = "",
     val text: String = "",
+    /** 群聊通话：所属群会话 ID（1v1 通话为空串） */
+    val conversationId: String = "",
 )
 
 object Frames {
@@ -232,6 +234,7 @@ fun callSignal(data: CallSignalData): ByteArray {
     s.stringField(3, data.roomName)
     s.stringField(4, data.livekitToken)
     s.stringField(5, data.text)
+    s.stringField(6, data.conversationId)
     val f = ProtoWriter()
     f.messageField(10, s)
     return f.toByteArray()
@@ -245,6 +248,7 @@ fun decodeCallSignal(bytes: ByteArray): CallSignalData {
         roomName = s.firstString(3) ?: "",
         livekitToken = s.firstString(4) ?: "",
         text = s.firstString(5) ?: "",
+        conversationId = s.firstString(6) ?: "",
     )
 }
 

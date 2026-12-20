@@ -29,10 +29,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import im.client.CallMediaState
 import im.client.ImClient
 import im.client.auth.SavedSession
@@ -347,7 +352,10 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        ConversationList(client, selected) { selected = it }
+                        ConversationList(
+                            client, selected,
+                            onLeft = { left -> if (selected?.id == left.id) selected = null },
+                        ) { selected = it }
                         if (showSearch) {
                             MessageSearchDialog(client, onJump = { convId ->
                                 scopeLaunchOpenSingleByConv(client, convId) { conv -> selected = conv }
@@ -391,7 +399,7 @@ fun MainScreen(
                 }
             }
         } else {
-            ChatScreen(client, currentConv!!, Modifier.weight(1f))
+            ChatScreen(client, currentConv!!, Modifier.weight(1f), onLeft = { if (selected?.id == currentConv?.id) selected = null })
         }
     }
     // Snackbar 容器
@@ -405,10 +413,12 @@ fun MainScreen(
             peer = callState.peerUid.takeLast(8),
             onAccept = { client.callController.acceptCall() },
             onReject = { client.callController.rejectCall() },
+            isGroup = callState.isGroup,
         )
         im.client.CallState.RingingOut -> CallingOverlay(
             peer = callState.peerUid.takeLast(8),
             onCancel = { client.callController.cancelCall() },
+            isGroup = callState.isGroup,
         )
         im.client.CallState.InCall -> InCallOverlay(
             peer = callState.peerUid.takeLast(8),
@@ -424,6 +434,7 @@ fun MainScreen(
             onToggleVideo = { client.callController.toggleVideo() },
             onSwitchCamera = { client.callController.switchCamera() },
             onToggleMirror = { client.callController.toggleMirror() },
+            isGroup = callState.isGroup,
         )
         else -> {}
     }
@@ -448,11 +459,16 @@ fun MainScreen(
 }
 
 @Composable
-fun IncomingCallOverlay(peer: String, onAccept: () -> Unit, onReject: () -> Unit) {
+fun IncomingCallOverlay(peer: String, onAccept: () -> Unit, onReject: () -> Unit, isGroup: Boolean = false) {
     AlertDialog(
         onDismissRequest = onReject,
-        title = { Text("来电 · $peer") },
-        text = { Text("对方邀请你进行音视频通话") },
+        title = { Text(if (isGroup) "群通话邀请" else "来电 · $peer") },
+        text = {
+            Text(
+                if (isGroup) "群里的 $peer 发起了通话，接听后加入群聊通话"
+                else "对方邀请你进行音视频通话",
+            )
+        },
         confirmButton = {
             M3EButton("接听", onClick = onAccept, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Small)
         },
@@ -465,7 +481,7 @@ fun IncomingCallOverlay(peer: String, onAccept: () -> Unit, onReject: () -> Unit
 // 原写法：Box + background(scrim) 自绘遮罩，文字用硬编码 Color.White。
 // 现在：Surface 承载遮罩色（scrim），文字用 onInverseSurface —— 深浅色下都可读。
 @Composable
-fun CallingOverlay(peer: String, onCancel: () -> Unit) {
+fun CallingOverlay(peer: String, onCancel: () -> Unit, isGroup: Boolean = false) {
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
@@ -473,7 +489,10 @@ fun CallingOverlay(peer: String, onCancel: () -> Unit) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("正在呼叫 $peer …", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (isGroup) "正在发起群通话…" else "正在呼叫 $peer …",
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 Spacer(Modifier.height(24.dp))
                 M3EButton("取消", onClick = onCancel, variant = M3EButtonVariant.Filled, size = M3E.ButtonSize.Small)
             }
@@ -517,6 +536,8 @@ fun InCallOverlay(
     onSwitchCamera: () -> Unit = {},
     /** 本地预览镜像开关 */
     onToggleMirror: () -> Unit = {},
+    /** 群聊通话（多人房间） */
+    isGroup: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     // 三项里只有 Android 会真的变化；Web/桌面是常量（见各端 actual）
@@ -584,7 +605,10 @@ fun InCallOverlay(
                     Spacer(Modifier.height(12.dp))
                 }
 
-                Text(if (peer.isBlank()) "通话中" else "与 $peer 通话中", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (isGroup) "群通话中" else if (peer.isBlank()) "通话中" else "与 $peer 通话中",
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(status, style = MaterialTheme.typography.bodySmall, color = statusColor)
 
@@ -736,7 +760,8 @@ internal fun formatCallDuration(totalSeconds: Long): String {
 @Composable
 fun NewGroupDialog(client: ImClient, onCreated: (Conversation) -> Unit, onDismiss: () -> Unit) {
     var groupName by remember { mutableStateOf("") }
-    var peerInput by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<List<im.client.api.ContactResp>>(emptyList()) }
+    var pickerOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -745,9 +770,30 @@ fun NewGroupDialog(client: ImClient, onCreated: (Conversation) -> Unit, onDismis
         title = { Text("新建群聊") },
         text = {
             Column {
-                OutlinedTextField(groupName, { groupName = it }, label = { Text("群名称") }, singleLine = true, shape = MaterialTheme.shapes.medium)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(peerInput, { peerInput = it }, label = { Text("成员 UID") }, singleLine = true, shape = MaterialTheme.shapes.medium)
+                OutlinedTextField(
+                    groupName, { groupName = it },
+                    label = { Text("群名称") }, singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                )
+                Spacer(Modifier.height(12.dp))
+                // 成员从通讯录勾选（不再手输 UID）
+                OutlinedButton(
+                    onClick = { pickerOpen = true },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (selected.isEmpty()) "从通讯录选择成员" else "已选 ${selected.size} 人（点击修改）")
+                }
+                if (selected.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        selected.joinToString("、") { it.remark.ifEmpty { it.nickname.ifEmpty { it.yid } } },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 error?.let {
                     Spacer(Modifier.height(4.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -758,14 +804,13 @@ fun NewGroupDialog(client: ImClient, onCreated: (Conversation) -> Unit, onDismis
             TextButton(
                 onClick = {
                     val name = groupName.trim()
-                    val peer = peerInput.trim()
-                    if (name.isEmpty() || peer.isEmpty()) {
-                        error = "请填写群名称与成员 UID"
+                    if (name.isEmpty() || selected.isEmpty()) {
+                        error = "请填写群名称，并从通讯录选择至少一位成员"
                         return@TextButton
                     }
                     scope.launch {
                         try {
-                            val gid = client.api.createGroup(client.myToken, name, listOf(peer))
+                            val gid = client.api.createGroup(client.myToken, name, selected.map { it.uid })
                             client.refreshConversations()
                             client.conversations.value.firstOrNull { it.id == gid }?.let(onCreated)
                             onDismiss()
@@ -778,6 +823,15 @@ fun NewGroupDialog(client: ImClient, onCreated: (Conversation) -> Unit, onDismis
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+    if (pickerOpen) {
+        ContactPickerDialog(
+            client = client,
+            title = "选择群成员",
+            initiallySelected = selected.map { it.uid }.toSet(),
+            onConfirm = { selected = it },
+            onDismiss = { pickerOpen = false },
+        )
+    }
 }
 
 private fun scopeLaunch(block: suspend () -> Unit) {
@@ -786,7 +840,12 @@ private fun scopeLaunch(block: suspend () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationList(client: ImClient, selected: Conversation?, onSelect: (Conversation) -> Unit) {
+fun ConversationList(
+    client: ImClient,
+    selected: Conversation?,
+    onLeft: (Conversation) -> Unit = {},
+    onSelect: (Conversation) -> Unit,
+) {
     val list by client.conversations.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
         if (list.isEmpty()) {
@@ -833,21 +892,12 @@ fun ConversationList(client: ImClient, selected: Conversation?, onSelect: (Conve
                             if (conv.type == "group") {
                                 var infoOpen by remember { mutableStateOf(false) }
                                 IconButton(onClick = { infoOpen = true }) {
-                                    // 可访问性：图标按钮必须有语义描述
-                                    Text(
-                                        "⋯",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.semantics { contentDescription = "群信息" },
-                                    )
+                                    Icon(AppIcons.MoreVert, contentDescription = "群信息")
                                 }
                                 if (infoOpen) {
                                     GroupInfoDialog(
                                         client, conv.id, conv.title,
-                                        onLeft = {
-                                            onSelect(
-                                                Conversation(conv.id, conv.type, conv.title, conv.lastSeq, conv.readSeq)
-                                            )
-                                        },
+                                        onLeft = { onLeft(conv) },
                                     ) { infoOpen = false }
                                 }
                             }
@@ -861,12 +911,19 @@ fun ConversationList(client: ImClient, selected: Conversation?, onSelect: (Conve
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier = Modifier) {
+fun ChatScreen(
+    client: ImClient,
+    conversation: Conversation,
+    modifier: Modifier = Modifier,
+    onLeft: () -> Unit = {},
+) {
     val msgs by remember(conversation.id) {
         client.messages.map { map -> map[conversation.id] ?: emptyList() }
     }.collectAsState(initial = emptyList())
     var input by remember { mutableStateOf("") }
     var sendError by remember { mutableStateOf<String?>(null) }
+    var showGroupInfo by remember { mutableStateOf(false) }
+    var announcement by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -874,6 +931,14 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
     //（服务端搜索能搜到，聊天页却没有 —— 用户反馈过这个割裂现象）
     LaunchedEffect(conversation.id) {
         runCatching { client.loadHistory(conversation.id) }
+    }
+    // 群公告：进入会话/改动后拉一次（群信息弹窗里改完也会刷新到这条横幅）
+    LaunchedEffect(conversation.id, showGroupInfo) {
+        if (conversation.type == "group" && !showGroupInfo) {
+            announcement = runCatching {
+                client.api.groupInfo(client.myToken, conversation.id).announcement
+            }.getOrDefault("")
+        }
     }
 
     LaunchedEffect(conversation.id, msgs.size) {
@@ -932,6 +997,19 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
                             Icon(AppIcons.Videocam, contentDescription = "视频通话")
                         }
                     }
+                } else {
+                    // 群聊：群语音 / 群视频通话（多人 LiveKit 房间）+ 群信息（群管理、公告）
+                    IconButton(onClick = { client.callController.startGroupCall(conversation.id, video = false) }) {
+                        Icon(AppIcons.Call, contentDescription = "群语音通话")
+                    }
+                    if (client.callController.videoSupported) {
+                        IconButton(onClick = { client.callController.startGroupCall(conversation.id, video = true) }) {
+                            Icon(AppIcons.Videocam, contentDescription = "群视频通话")
+                        }
+                    }
+                    IconButton(onClick = { showGroupInfo = true }) {
+                        Icon(AppIcons.MoreVert, contentDescription = "群信息")
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -941,11 +1019,39 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
+        // 群公告横幅（点一下打开群信息，可在里面编辑/查看完整公告）
+        if (conversation.type == "group" && announcement.isNotBlank()) {
+            Surface(
+                onClick = { showGroupInfo = true },
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        "群公告",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        announcement,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         // 消息列表
         LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(12.dp)) {
             items(msgs, key = { it.serverMsgId.ifEmpty { it.clientMsgId ?: "" } }) { m ->
-                MessageBubble(client, m, mine = m.fromUid == client.myUid)
-                Spacer(Modifier.height(8.dp))
+                if (m.msgType == MsgType.System) {
+                    SystemMessageRow(m)
+                } else {
+                    MessageBubble(client, m, mine = m.fromUid == client.myUid)
+                    Spacer(Modifier.height(8.dp))
+                }
             }
         }
         HorizontalDivider()
@@ -1031,6 +1137,48 @@ fun ChatScreen(client: ImClient, conversation: Conversation, modifier: Modifier 
         }
         }
     }
+    if (showGroupInfo) {
+        GroupInfoDialog(
+            client, conversation.id, title,
+            onLeft = { onLeft() },
+        ) { showGroupInfo = false }
+    }
+}
+
+/** 群系统消息（MsgType.System 的 Text 是 JSON 载荷）→ 可读文案；未知类型原样显示 */
+internal fun groupSystemText(raw: String): String {
+    val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return raw
+    fun str(k: String): String =
+        obj[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() } ?: ""
+    fun who(uidKey: String, nameKey: String): String {
+        val n = str(nameKey)
+        if (n.isNotBlank()) return n
+        val u = str(uidKey)
+        return if (u.isNotBlank()) "成员 " + u.takeLast(6) else "某成员"
+    }
+    return when (str("type")) {
+        "member_added" -> who("uid", "name") + " 加入了群聊"
+        "member_kicked" -> who("uid", "name") + " 被移出群聊"
+        "member_left" -> who("uid", "name") + " 退出了群聊"
+        "group_renamed" -> "群名称已改为「" + str("name") + "」"
+        "role_changed" ->
+            who("uid", "name") + if (str("role") == "admin") " 被设为管理员" else " 被取消管理员"
+        "owner_transferred" -> who("uid", "name") + " 成为新群主"
+        "announcement_updated" -> "群公告已更新"
+        else -> raw
+    }
+}
+
+@Composable
+private fun SystemMessageRow(m: Msg) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(
+            groupSystemText(m.text),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
 }
 
 @Composable
@@ -1041,8 +1189,15 @@ fun MessageBubble(client: ImClient, m: Msg, mine: Boolean) {
     else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
     // 原写法：Box + clip(自定义 RoundedCornerShape) + background(...) + 手动 border 画气泡。
     // 现在：Surface 承担形状、底色与描边；发送失败时用 Surface 的 onClick 重载拿到涟漪与语义。
-    val bubbleColor = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val bubbleContent = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    // 深色主题下 M3 的 primary 是「粉彩浅色（tone 80）+ 深色字（tone 20）」：
+    // 气泡发白、字发蓝，和气泡底色分不开（对比度不够，看着就是「文字和聊天框颜色相近」）。
+    // 自己发的气泡统一用「饱和主色 + 白字」：浅色用 primary（tone 40），深色用 inversePrimary
+    // （同一个 tone 40，浅色方案里它就是气泡色）—— 两种主题下都跟图 2 那样蓝底白字。
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val mineBubbleColor = if (dark) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.primary
+    val mineContentColor = if (dark) Color.White else MaterialTheme.colorScheme.onPrimary
+    val bubbleColor = if (mine) mineBubbleColor else MaterialTheme.colorScheme.surface
+    val bubbleContent = if (mine) mineContentColor else MaterialTheme.colorScheme.onSurface
 
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1068,7 +1223,9 @@ fun MessageBubble(client: ImClient, m: Msg, mine: Boolean) {
                             else -> timeOf(m.sentAt)
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // 气泡内的时间/状态跟着气泡内容色走：自己发的是彩底，用 onSurfaceVariant 灰字
+                        // 在蓝底/紫底上几乎看不清（之前就是这样）
+                        color = if (mine) bubbleContent.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1137,10 +1294,11 @@ fun AttachmentView(client: ImClient, m: Msg) {
             }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // 气泡内文字一律跟随内容色（自己发的气泡是彩底白字），别用固定的 onSurfaceVariant
                 Text(
                     label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LocalContentColor.current.copy(alpha = 0.88f),
                     modifier = Modifier.weight(1f, fill = false),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1149,13 +1307,16 @@ fun AttachmentView(client: ImClient, m: Msg) {
                     Text(
                         "  " + formatSize(it),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = LocalContentColor.current.copy(alpha = 0.72f),
                     )
                 }
             }
-            TextButton(onClick = {
-                scope.launch { runCatching { openUrl(client.api.attachmentUrl(client.myToken, attKey)) } }
-            }) { Text("查看原图", style = MaterialTheme.typography.labelMedium) }
+            TextButton(
+                onClick = {
+                    scope.launch { runCatching { openUrl(client.api.attachmentUrl(client.myToken, attKey)) } }
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            ) { Text("查看原图", style = MaterialTheme.typography.labelMedium) }
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1164,7 +1325,7 @@ fun AttachmentView(client: ImClient, m: Msg) {
                     it,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = LocalContentColor.current.copy(alpha = 0.88f),
                 )
                 Spacer(Modifier.width(6.dp))
             }
@@ -1174,18 +1335,21 @@ fun AttachmentView(client: ImClient, m: Msg) {
             Text(
                 formatSize(it),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                color = LocalContentColor.current.copy(alpha = 0.72f),
             )
         }
         if (attKey != null) {
-            TextButton(onClick = {
-                scope.launch {
-                    try {
-                        openUrl(client.api.attachmentUrl(client.myToken, attKey))
-                    } catch (_: Throwable) {
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        try {
+                            openUrl(client.api.attachmentUrl(client.myToken, attKey))
+                        } catch (_: Throwable) {
+                        }
                     }
-                }
-            }) { Text("下载", style = MaterialTheme.typography.labelMedium) }
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            ) { Text("下载", style = MaterialTheme.typography.labelMedium) }
         }
     }
 }

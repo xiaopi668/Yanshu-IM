@@ -1,6 +1,9 @@
 package im.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
@@ -1010,86 +1013,294 @@ internal fun scopeLaunchOpenSingleByConv(client: ImClient, convId: String, onDon
     }
 }
 
+/**
+ * 从通讯录勾选成员（多选）。新建群聊与群信息里邀请成员共用。
+ *
+ * @param exclude 不可选的成员（例如已在群里的 uid），显示为勾选但禁用
+ * @param initiallySelected 进入时已选中的 uid
+ * @param confirmLabel 确认按钮文案（有选中时附带人数）
+ */
 @Composable
-fun GroupInfoDialog(client: ImClient, convId: String, title: String, onLeft: () -> Unit, onDismiss: () -> Unit) {
-    var info by remember { mutableStateOf<im.client.api.GroupInfoResp?>(null) }
-    var members by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var myRole by remember { mutableStateOf("member") }
-    var announcement by remember { mutableStateOf("") }
-    var newId by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    fun reload() {
-        scope.launch {
-            try {
-                info = client.api.groupInfo(client.myToken, convId)
-                announcement = info?.announcement ?: ""
-                members = client.api.conversationMembers(client.myToken, convId).map { it.uid to it.nickname }
-                myRole = if (info?.owner_uid == client.myUid) "owner"
-                else members.firstOrNull { it.first == client.myUid }?.let { "member" } ?: "member"
-            } catch (e: Throwable) {
-                msg = e.message
-            }
+fun ContactPickerDialog(
+    client: ImClient,
+    title: String,
+    exclude: Set<String> = emptySet(),
+    initiallySelected: Set<String> = emptySet(),
+    confirmLabel: String = "确定",
+    onConfirm: (List<ContactResp>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var contacts by remember { mutableStateOf<List<ContactResp>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf(initiallySelected - exclude) }
+    LaunchedEffect(Unit) {
+        try {
+            contacts = client.api.contacts(client.myToken)
+        } catch (e: Throwable) {
+            error = e.message ?: e.toString()
         }
+        loaded = true
     }
-    LaunchedEffect(convId) { reload() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column {
+                when {
+                    error != null -> Text(
+                        "通讯录加载失败：$error",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    !loaded -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        M3ELoadingIndicator(size = 22.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在加载通讯录…", style = MaterialTheme.typography.bodySmall)
+                    }
+                    contacts.isEmpty() -> Text(
+                        "通讯录里还没有好友，先去「通讯录」添加后再来选",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(contacts, key = { it.uid }) { c ->
+                            val disabled = c.uid in exclude
+                            val checked = disabled || c.uid in selected
+                            val displayName = c.remark.ifEmpty { c.nickname.ifEmpty { c.yid } }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable(enabled = !disabled) {
+                                        selected = if (checked) selected - c.uid else selected + c.uid
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = checked, onCheckedChange = null, enabled = !disabled)
+                                Spacer(Modifier.width(8.dp))
+                                Avatar(displayName, size = 32.dp, round = true)
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        c.yid,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (disabled) {
+                                    Text(
+                                        "已在群内",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selected.isNotEmpty(),
+                onClick = {
+                    // 按通讯录顺序回传，方便上层展示名单
+                    onConfirm(contacts.filter { it.uid in selected })
+                    onDismiss()
+                },
+            ) { Text(if (selected.isEmpty()) confirmLabel else "$confirmLabel（${selected.size}）") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+fun GroupInfoDialog(client: ImClient, convId: String, title: String, onLeft: () -> Unit, onDismiss: () -> Unit) {
+    var info by remember { mutableStateOf<im.client.api.GroupInfoResp?>(null) }
+    var members by remember { mutableStateOf<List<im.client.api.GroupMemberResp>>(emptyList()) }
+    var announcement by remember { mutableStateOf("") }
+    var nameInput by remember { mutableStateOf("") }
+    var inviteOpen by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun reload() {
+        scope.launch {
+            try {
+                val i = client.api.groupInfo(client.myToken, convId)
+                info = i
+                nameInput = i.name
+                announcement = i.announcement
+                members = client.api.conversationMembers(client.myToken, convId)
+            } catch (e: Throwable) {
+                msg = e.message ?: e.toString()
+            }
+        }
+    }
+    LaunchedEffect(convId) { reload() }
+
+    val myUid = client.myUid
+    val ownerUid = info?.owner_uid ?: ""
+    // 以服务端 my_role 为准；老服务端没有该字段时按 owner_uid / 成员角色回退
+    val myRole = info?.my_role?.takeIf { it.isNotEmpty() }
+        ?: if (ownerUid == myUid) "owner" else members.firstOrNull { it.uid == myUid }?.role ?: "member"
+    val canManage = myRole == "owner" || myRole == "admin"
+
+    fun run(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+                msg = null
+            } catch (e: Throwable) {
+                msg = e.message ?: e.toString()
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(info?.name?.takeIf { it.isNotBlank() } ?: title) },
+        text = {
+            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+                // ---------- 群名称（群主 / 管理员可改） ----------
+                if (canManage) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            nameInput, { nameInput = it },
+                            label = { Text("群名称") }, singleLine = true,
+                            modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
+                        )
+                        TextButton(
+                            enabled = nameInput.isNotBlank() && nameInput.trim() != info?.name,
+                            onClick = {
+                                run {
+                                    client.api.renameGroup(client.myToken, convId, nameInput.trim())
+                                    client.refreshConversations()
+                                    reload()
+                                }
+                            },
+                        ) { Text("改名") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                // ---------- 群公告 ----------
                 Text("群公告", style = MaterialTheme.typography.titleSmall)
                 Text(announcement.ifEmpty { "（未设置）" }, style = MaterialTheme.typography.bodySmall)
-                if (info?.owner_uid == client.myUid || myRole == "admin") {
-                    OutlinedTextField(announcement, { announcement = it }, label = { Text("编辑公告") }, minLines = 2, shape = MaterialTheme.shapes.medium)
+                if (canManage) {
+                    OutlinedTextField(
+                        announcement, { announcement = it },
+                        label = { Text("编辑公告") }, minLines = 2,
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                    )
                     TextButton(onClick = {
-                        scope.launch { client.api.setAnnouncement(client.myToken, convId, announcement) }
+                        run {
+                            client.api.setAnnouncement(client.myToken, convId, announcement)
+                            reload()
+                        }
                     }) { Text("保存公告") }
                 }
                 HorizontalDivider()
+
+                // ---------- 成员与角色 ----------
                 Text("成员 (${members.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 8.dp))
-                LazyColumn(Modifier.height(200.dp)) {
-                    items(members, key = { it.first }) { (uid, nick) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(nick.ifEmpty { uid.takeLast(8) })
-                                Text(
-                                    if (info?.owner_uid == uid) "群主" else if (myRole == "admin" && uid != info?.owner_uid) "管理员" else "成员",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            // owner/admin 可踢人（不能踢群主）
-                            val canKick = (info?.owner_uid == client.myUid || myRole == "admin") && uid != client.myUid && uid != info?.owner_uid
-                            if (canKick) {
-                                TextButton(onClick = {
-                                    scope.launch { client.api.kickMember(client.myToken, convId, uid); reload() }
-                                }, contentPadding = PaddingValues(0.dp)) { Text("踢出", style = MaterialTheme.typography.labelSmall) }
+                members.forEach { m ->
+                    val isOwner = m.uid == ownerUid
+                    val roleLabel = when {
+                        isOwner -> "群主"
+                        m.role == "admin" -> "管理员"
+                        else -> "成员"
+                    }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text(m.nickname.ifEmpty { m.uid.takeLast(8) })
+                        Text(roleLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (m.uid != myUid && !isOwner) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (myRole == "owner") {
+                                    TextButton(
+                                        onClick = {
+                                            run {
+                                                client.api.setGroupRole(client.myToken, convId, m.uid, if (m.role == "admin") "member" else "admin")
+                                                reload()
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp),
+                                    ) { Text(if (m.role == "admin") "取消管理员" else "设为管理员", style = MaterialTheme.typography.labelSmall) }
+                                    TextButton(
+                                        onClick = {
+                                            run {
+                                                client.api.transferGroupOwner(client.myToken, convId, m.uid)
+                                                reload()
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp),
+                                    ) { Text("转让群主", style = MaterialTheme.typography.labelSmall) }
+                                }
+                                if (canManage) {
+                                    TextButton(
+                                        onClick = {
+                                            run {
+                                                client.api.kickMember(client.myToken, convId, m.uid)
+                                                reload()
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp),
+                                    ) { Text("踢出", style = MaterialTheme.typography.labelSmall) }
+                                }
                             }
                         }
                     }
                 }
                 HorizontalDivider()
                 Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        newId, { newId = it },
-                        placeholder = { Text("成员 UID") }, singleLine = true, modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.medium,
-                    )
-                    TextButton(
-                        enabled = newId.isNotBlank(),
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    client.api.addGroupMembers(client.myToken, convId, listOf(newId))
-                                    newId = ""; reload()
-                                } catch (e: Throwable) { msg = e.message }
+
+                // ---------- 邀请成员：从通讯录勾选（已在群里的置灰） ----------
+                OutlinedButton(
+                    onClick = { inviteOpen = true },
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("从通讯录邀请成员") }
+                if (inviteOpen) {
+                    ContactPickerDialog(
+                        client = client,
+                        title = "邀请成员",
+                        exclude = members.map { it.uid }.toSet(),
+                        confirmLabel = "邀请",
+                        onConfirm = { picked ->
+                            val uids = picked.map { it.uid }
+                            if (uids.isNotEmpty()) {
+                                run {
+                                    client.api.addGroupMembers(client.myToken, convId, uids)
+                                    reload()
+                                }
                             }
                         },
-                    ) { Text("邀请") }
+                        onDismiss = { inviteOpen = false },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // ---------- 退出群聊 ----------
+                if (myRole == "owner") {
+                    Text("群主需先转让群主后才能退出群聊", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    TextButton(onClick = {
+                        run {
+                            client.api.leaveGroup(client.myToken, convId)
+                            client.refreshConversations()
+                            onLeft()
+                            onDismiss()
+                        }
+                    }) { Text("退出群聊", color = MaterialTheme.colorScheme.error) }
                 }
                 msg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
             }

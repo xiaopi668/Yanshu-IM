@@ -10,23 +10,24 @@ import androidx.compose.ui.window.rememberWindowState
 import java.awt.Toolkit
 
 fun main() {
+    // Wayland 会话（XWayland）下没有会 reparent 窗口的 WM：AWT 默认假设有，窗口被
+    // 平铺管理器 resize 后 AWT 不知道新尺寸，界面停在旧宽度、多出来的区域一片黑。
+    // 这个 env 必须在 JVM 启动前设好 —— 没设就带着它重新 exec 自己（见 LinuxAwtCompat）。
+    LinuxAwtCompat.ensureNonReparentingEnv()
+    // 必须在 application { } 之前：Skiko 启动时读 skiko.linux.autodpi 并把缩放写进
+    // sun.java2d.uiScale；niri / Hyprland 等合成器不设 Xft.dpi 时它会写死 1，
+    // 导致 HiDPI 屏上整个界面只有 1x（「安装后界面很小」）。
+    LinuxUiScale.applyBeforeCompose()
     application {
         // 说明：桌面端跑在 Wayland 会话的 XWayland（niri 为 xwayland-satellite）路径上。
-        // 初始尺寸必须按「屏幕逻辑尺寸」算（见下方 scale 换算），否则 HiDPI 下窗口会比屏幕大，
-        // 右侧/底部的界面会被裁掉。
         // OpenJDK 的 Wayland 原生 toolkit（-Dawt.toolkit.name=WLToolkit）在 JDK 21/25 均会
         // 静默回退 X11，且在内置 runtime 下会导致崩溃，勿开启；待 JDK/Compose 官方适配后再启用。
-        // AWT 的 screenSize 返回的是**物理像素**，而 Compose 的 dp 受系统缩放影响。
-        // 直接把物理像素当 dp 用，在 HiDPI（缩放 2x）下会申请 2 倍大的窗口：
-        // 窗口管理器把它裁到屏幕大小，于是内容只有左半边可见 ——
-        // 表现就是「自己发的消息被右边缘切掉」「输入栏被底部切掉」。
+        // Toolkit.screenSize 是「已按 AWT 缩放折算过」的逻辑像素；Compose 的 WindowState
+        // 用 dp，并由窗口密度再乘回像素 —— 所以 0.55 × 逻辑宽度，最终像素 = 0.55 × 物理宽度，
+        // 无论 AWT 缩放是 1 还是 2 都成立。（之前除以 scale，在缩放生效后会只剩 1/4。）
         val screen = Toolkit.getDefaultToolkit().screenSize
-        val scale = runCatching {
-            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
-                .defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX
-        }.getOrDefault(1.0)
-        val width = (screen.width / scale * 0.55).toInt().dp
-        val height = (screen.height / scale * 0.98).toInt().dp
+        val width = (screen.width * 0.55).toInt().dp
+        val height = (screen.height * 0.98).toInt().dp
         Window(
             onCloseRequest = ::exitApplication,
             title = "雁书",
